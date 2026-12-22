@@ -12,7 +12,6 @@
   Watermark-free media downloader for TikTok, Pinterest, Facebook, X, and Instagram.
 </p>
 
----
 
 ## What it does
 
