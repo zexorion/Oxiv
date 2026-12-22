@@ -7,19 +7,16 @@ import {
   ExternalLink,
   Star,
   Share2,
-  Bug,
-  Lightbulb,
+  MessageSquare,
 } from 'lucide-react';
 import { Navbar } from '@/components/ui/Navbar';
 import { Footer } from '@/components/ui/Footer';
-import { Oxi } from '@/components/ui/Oxi';
-import { QuickSupportCard } from './QuickSupportCard';
+import { BuyMeCoffeeCard } from './BuyMeCoffeeCard';
 import { useI18n } from '@/lib/i18n';
 
 export function SupportContent() {
   const { t } = useI18n();
   const [isShareCopied, setIsShareCopied] = useState(false);
-  const [isAnticipating, setIsAnticipating] = useState(false);
 
   const handleShare = async () => {
     try {
@@ -45,23 +42,12 @@ export function SupportContent() {
       <main className="flex-1 flex flex-col w-full">
         <section className="w-full flex-1 flex flex-col">
           <div className="max-w-7xl w-full mx-auto border-x border-dashed border-[var(--colors-hairline)] px-4 sm:px-6 lg:px-8 py-10 sm:py-14 flex-1 flex flex-col space-y-10 sm:space-y-14">
-            {/* Top Hero: Oxi Mascot (Centered Top) & Native Quick Support Section (Below) */}
-            <div className="max-w-xl mx-auto w-full flex flex-col items-center justify-center space-y-6 sm:space-y-8">
-              {/* Oxi Mascot (Free-standing centered with Anticipation on hover) */}
-              <div className="flex items-center justify-center select-none">
-                <Oxi
-                  status="idle"
-                  size="clamp(115px, 14vw, 140px)"
-                  isAnticipating={isAnticipating}
-                  className="shrink-0"
-                />
-              </div>
-
-              {/* Native-Styled Clean & Minimal Quick Support Section */}
-              <QuickSupportCard
-                onHoverStart={() => setIsAnticipating(true)}
-                onHoverEnd={() => setIsAnticipating(false)}
-              />
+            {/* Top Support Section */}
+            <div className="max-w-xl mx-auto w-full space-y-6 text-center">
+              <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-[var(--colors-ink)]">
+                {t.support.heroTitle}
+              </h1>
+              <BuyMeCoffeeCard />
             </div>
 
             {/* Seamless Edge-to-Edge Gridline Divider */}
@@ -78,7 +64,7 @@ export function SupportContent() {
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 {/* 1. Star on GitHub */}
                 <div className="p-5 rounded-xl bg-[var(--colors-surface-card)] border border-[var(--colors-hairline)] hover:border-[var(--colors-hairline-strong)] transition-all flex flex-col justify-between gap-4 shadow-xs">
                   <div className="space-y-2 text-start">
@@ -141,11 +127,11 @@ export function SupportContent() {
                   </button>
                 </div>
 
-                {/* 3. Report Bug */}
+                {/* 3. Bugs & Ideas */}
                 <div className="p-5 rounded-xl bg-[var(--colors-surface-card)] border border-[var(--colors-hairline)] hover:border-[var(--colors-hairline-strong)] transition-all flex flex-col justify-between gap-4 shadow-xs">
                   <div className="space-y-2 text-start">
                     <div className="w-8 h-8 rounded-lg bg-[var(--colors-surface-elevated)] border border-[var(--colors-hairline)] flex items-center justify-center text-[var(--colors-ink)]">
-                      <Bug className="w-4 h-4" />
+                      <MessageSquare className="w-4 h-4" />
                     </div>
                     <h3 className="font-display font-bold text-base text-[var(--colors-ink)]">
                       {t.support.issueTitle}
@@ -162,31 +148,6 @@ export function SupportContent() {
                     className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-[var(--colors-surface-elevated)] border border-[var(--colors-hairline)] text-[var(--colors-ink)] hover:border-[var(--colors-hairline-strong)] font-mono text-xs font-semibold transition-all"
                   >
                     <span>{t.support.issueBtn}</span>
-                    <ExternalLink className="w-3.5 h-3.5 rtl:rotate-180" />
-                  </a>
-                </div>
-
-                {/* 4. Feature Request */}
-                <div className="p-5 rounded-xl bg-[var(--colors-surface-card)] border border-[var(--colors-hairline)] hover:border-[var(--colors-hairline-strong)] transition-all flex flex-col justify-between gap-4 shadow-xs">
-                  <div className="space-y-2 text-start">
-                    <div className="w-8 h-8 rounded-lg bg-[var(--colors-surface-elevated)] border border-[var(--colors-hairline)] flex items-center justify-center text-[var(--colors-ink)]">
-                      <Lightbulb className="w-4 h-4" />
-                    </div>
-                    <h3 className="font-display font-bold text-base text-[var(--colors-ink)]">
-                      {t.support.featureTitle}
-                    </h3>
-                    <p className="font-body text-xs text-[var(--colors-muted)] leading-relaxed">
-                      {t.support.featureDesc}
-                    </p>
-                  </div>
-
-                  <a
-                    href="https://github.com/zexorion/Oxiv/issues/new"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-[var(--colors-surface-elevated)] border border-[var(--colors-hairline)] text-[var(--colors-ink)] hover:border-[var(--colors-hairline-strong)] font-mono text-xs font-semibold transition-all"
-                  >
-                    <span>{t.support.featureBtn}</span>
                     <ExternalLink className="w-3.5 h-3.5 rtl:rotate-180" />
                   </a>
                 </div>

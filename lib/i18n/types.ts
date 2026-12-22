@@ -86,21 +86,12 @@ export interface TranslationDictionary {
     issueTitle: string;
     issueDesc: string;
     issueBtn: string;
-    featureTitle: string;
-    featureDesc: string;
-    featureBtn: string;
-    quickSupportTitle: string;
-    quickSupportSubtitle: string;
-    amountPresets: {
-      coffee: string;
-      lunch: string;
-      server: string;
-      custom: string;
-    };
-    customPlaceholder: string;
-    supportBtn: (amount: number | string) => string;
-    supportBtnDefault: string;
-    disclosure: string;
+    heroTitle: string;
+    bmcTitle: string;
+    bmcDesc: string;
+    bmcBtn: string;
+    bmcCopyLink: string;
+    bmcCopied: string;
   };
   hero: {
     title: string;

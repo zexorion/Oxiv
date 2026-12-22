@@ -3,9 +3,9 @@ import type { Metadata } from 'next';
 import { SupportContent } from '@/components/support/SupportContent';
 
 export const metadata: Metadata = {
-  title: 'Support Oxiv Protocol • Donations & Trust Guarantees',
+  title: 'Support Oxiv Protocol • Buy Me a Coffee & Community',
   description:
-    'Support the open-source, watermark-free, and stateless Oxiv protocol. Donate via Buy Me a Coffee or direct cryptocurrency.',
+    'Support the open-source, watermark-free, and stateless Oxiv protocol. Support development via Buy Me a Coffee, GitHub stars, and community contributions.',
 };
 
 export default function SupportPage() {
