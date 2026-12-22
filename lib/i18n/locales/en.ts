@@ -371,7 +371,7 @@ export const en: TranslationDictionary = {
   activity: {
     backToHome: 'Back to Oxiv',
     title: 'Development Activity',
-    subtitle: 'Live commit ledger and contribution rhythm tracked directly from the xsiphr/Oxiv repository.',
+    subtitle: 'Live commit ledger and contribution rhythm tracked directly from the zexorion/Oxiv repository.',
     viewOnGithub: 'View on GitHub',
     reload: 'Reload',
     legendLess: 'Fewer',

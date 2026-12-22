@@ -16,7 +16,7 @@ interface ActivityPageProps {
 
 async function getCommits(year?: number | null): Promise<{ commits: GitHubCommitData[]; error: string | null }> {
   try {
-    let url = 'https://api.github.com/repos/xsiphr/Oxiv/commits?per_page=100';
+    let url = 'https://api.github.com/repos/zexorion/Oxiv/commits?per_page=100';
 
     if (year) {
       // Filter strictly for the specified calendar year

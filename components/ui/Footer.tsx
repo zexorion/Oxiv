@@ -36,7 +36,7 @@ export function Footer() {
           <span className="opacity-40">·</span>
 
           <a
-            href="https://github.com/xsiphr/Oxiv"
+            href="https://github.com/zexorion/Oxiv"
             target="_blank"
             rel="noopener noreferrer"
             className="hover:text-[var(--colors-ink)] transition-colors inline-flex items-center gap-0.5"

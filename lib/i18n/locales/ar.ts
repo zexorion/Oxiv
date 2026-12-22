@@ -385,7 +385,7 @@ export const ar: TranslationDictionary = {
   activity: {
     backToHome: 'العودة إلى أوكسيڤ',
     title: 'سجل نشاط التطوير',
-    subtitle: 'سجل الالتزامات ومعدل المساهمات المباشر من مستودع xsiphr/Oxiv على GitHub.',
+    subtitle: 'سجل الالتزامات ومعدل المساهمات المباشر من مستودع zexorion/Oxiv على GitHub.',
     viewOnGithub: 'عرض على GitHub',
     reload: 'إعادة التحميل',
     legendLess: 'أقل',

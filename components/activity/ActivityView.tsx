@@ -301,7 +301,7 @@ export function ActivityView({
 
             {/* External Repo Link */}
             <a
-              href="https://github.com/xsiphr/Oxiv"
+              href="https://github.com/zexorion/Oxiv"
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-2 px-3 sm:px-3.5 py-1.5 rounded-lg bg-[var(--colors-surface-card)] border border-[var(--colors-hairline)] hover:border-[var(--colors-hairline-strong)] hover:bg-[var(--colors-surface-elevated)] text-[var(--colors-ink)] font-mono text-xs transition-all shadow-xs"
@@ -319,7 +319,7 @@ export function ActivityView({
           <div className="max-w-7xl mx-auto border-x border-dashed border-[var(--colors-hairline)] px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-3 sm:space-y-4">
             <div className="flex flex-wrap items-center gap-2 sm:gap-3">
               <span className="font-mono text-[11px] font-semibold tracking-widest text-[var(--colors-muted)] uppercase bg-[var(--colors-surface-card)] border border-[var(--colors-hairline)] px-2.5 py-1 rounded-md">
-                xsiphr/Oxiv
+                zexorion/Oxiv
               </span>
             </div>
 
@@ -353,7 +353,7 @@ export function ActivityView({
 
                 <div className="pt-2 flex items-center gap-3">
                   <a
-                    href="https://github.com/xsiphr/Oxiv/commits/main"
+                    href="https://github.com/zexorion/Oxiv/commits/main"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[var(--colors-ink)] text-[var(--colors-canvas)] font-mono text-xs font-semibold hover:opacity-90 transition-opacity"

@@ -227,7 +227,7 @@ export default function PhilosophyPage() {
 
             <div className="pt-2">
               <a
-                href="https://github.com/xsiphr/Oxiv/blob/main/LICENSE"
+                href="https://github.com/zexorion/Oxiv/blob/main/LICENSE"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 font-mono text-xs text-[var(--colors-ink)] hover:underline"
