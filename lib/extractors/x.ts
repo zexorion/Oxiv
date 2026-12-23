@@ -2,7 +2,7 @@ import { MediaResult, MediaFormat, MediaItem, MediaAuthor } from '@/types';
 import { ExtractionPipelineError } from './errors';
 import { getRealContentLength, formatBytes, formatDuration, formatCount, sanitizeUrl } from './utils';
 
-// ─── Strict TypeScript Interfaces for X Syndication API ───
+// ─── Strict TypeScript Interfaces for Normalized X Payloads ───
 
 export interface SyndicationVideoVariant {
   bitrate?: number;
@@ -73,6 +73,8 @@ export interface SyndicationTweetResponse {
   created_at?: string;
   favorite_count?: number;
   conversation_count?: number;
+  retweet_count?: number;
+  view_count?: number;
   user?: SyndicationUser;
   mediaDetails?: SyndicationMediaItem[];
   quoted_tweet?: SyndicationTweetResponse;
@@ -80,8 +82,106 @@ export interface SyndicationTweetResponse {
   error?: string;
 }
 
+// ─── Strict Interfaces for FxTwitter API ───
+
+interface FxTwitterAuthor {
+  id?: string;
+  name?: string;
+  screen_name?: string;
+  avatar_url?: string;
+}
+
+interface FxTwitterPhoto {
+  type?: 'photo';
+  id?: string;
+  url: string;
+  width?: number;
+  height?: number;
+  altText?: string;
+}
+
+interface FxTwitterVideoFormat {
+  url: string;
+  bitrate?: number;
+  container?: string;
+  content_type?: string;
+}
+
+interface FxTwitterVideo {
+  type?: 'video' | 'gif';
+  id?: string;
+  url: string;
+  thumbnail_url?: string;
+  duration?: number;
+  width?: number;
+  height?: number;
+  format?: string;
+  formats?: FxTwitterVideoFormat[];
+  variants?: SyndicationVideoVariant[];
+}
+
+interface FxTwitterMedia {
+  all?: Array<FxTwitterPhoto | FxTwitterVideo>;
+  photos?: FxTwitterPhoto[];
+  videos?: FxTwitterVideo[];
+}
+
+interface FxTwitterTweet {
+  id?: string;
+  url?: string;
+  text?: string;
+  created_at?: string;
+  author?: FxTwitterAuthor;
+  likes?: number;
+  retweets?: number;
+  replies?: number;
+  views?: number | null;
+  media?: FxTwitterMedia;
+  quote?: FxTwitterTweet | null;
+  possibly_sensitive?: boolean;
+}
+
+interface FxTwitterResponse {
+  code?: number;
+  message?: string;
+  tweet?: FxTwitterTweet | null;
+}
+
+// ─── Strict Interfaces for VxTwitter API ───
+
+interface VxTwitterMediaItem {
+  type: 'image' | 'video' | 'gif';
+  url: string;
+  thumbnail_url?: string;
+  duration_millis?: number;
+  size?: {
+    width: number;
+    height: number;
+  };
+  altText?: string | null;
+}
+
+interface VxTwitterResponse {
+  tweetID?: string;
+  conversationID?: string;
+  text?: string;
+  date?: string;
+  user_name?: string;
+  user_screen_name?: string;
+  user_profile_image_url?: string;
+  likes?: number;
+  retweets?: number;
+  replies?: number;
+  hasMedia?: boolean;
+  media_extended?: VxTwitterMediaItem[];
+  qrt?: VxTwitterResponse | null;
+  possibly_sensitive?: boolean;
+}
+
 const DESKTOP_CHROME_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+const OXIV_API_UA = 'Oxiv/1.0 (+https://github.com/zexorion/Oxiv)';
 
 /**
  * Derives the deterministic syndication validation token computed by official X embed widgets.
@@ -150,8 +250,457 @@ function extractResolutionFromUrl(url: string): string | undefined {
 }
 
 /**
+ * Safely applies a Twitter CDN `name` size parameter (`orig`, `small`, `large`)
+ * without duplicating query strings.
+ */
+function withTwitterImageSize(rawUrl: string, size: 'orig' | 'small' | 'large'): string {
+  try {
+    const parsed = new URL(rawUrl);
+    parsed.searchParams.set('name', size);
+    return parsed.toString();
+  } catch {
+    const base = rawUrl.split('?')[0];
+    return `${base}?name=${size}`;
+  }
+}
+
+/**
+ * Normalizes a FxTwitter tweet object into Oxiv's canonical SyndicationTweetResponse shape.
+ */
+function normalizeFxTwitterTweet(tweet: FxTwitterTweet): SyndicationTweetResponse {
+  const mediaDetails: SyndicationMediaItem[] = [];
+
+  const photos = tweet.media?.photos || [];
+  const videos = tweet.media?.videos || [];
+
+  // Preserve unified ordering when `media.all` is present
+  const rawAll = tweet.media?.all && tweet.media.all.length > 0
+    ? tweet.media.all
+    : [...videos, ...photos];
+
+  for (const entry of rawAll) {
+    if (entry.type === 'video' || entry.type === 'gif') {
+      const videoEntry = entry as FxTwitterVideo;
+      const isGif = videoEntry.type === 'gif';
+      const variants: SyndicationVideoVariant[] = [];
+
+      if (videoEntry.variants && videoEntry.variants.length > 0) {
+        for (const v of videoEntry.variants) {
+          if (v.url) {
+            variants.push({
+              url: v.url,
+              bitrate: v.bitrate,
+              content_type: v.content_type || 'video/mp4',
+            });
+          }
+        }
+      } else if (videoEntry.formats && videoEntry.formats.length > 0) {
+        for (const f of videoEntry.formats) {
+          if (f.url) {
+            const isMp4 = f.container === 'mp4' || f.content_type === 'video/mp4';
+            variants.push({
+              url: f.url,
+              bitrate: f.bitrate,
+              content_type: f.content_type || (isMp4 ? 'video/mp4' : 'application/x-mpegURL'),
+            });
+          }
+        }
+      }
+
+      // Ensure primary URL is present if formats/variants were omitted
+      if (variants.length === 0 && videoEntry.url) {
+        variants.push({
+          url: videoEntry.url,
+          content_type: videoEntry.format || 'video/mp4',
+        });
+      }
+
+      const width = videoEntry.width || 1280;
+      const height = videoEntry.height || 720;
+      const durationMillis =
+        typeof videoEntry.duration === 'number'
+          ? Math.round(videoEntry.duration * 1000)
+          : undefined;
+
+      mediaDetails.push({
+        type: isGif ? 'animated_gif' : 'video',
+        media_url_https: videoEntry.thumbnail_url || '',
+        original_info: videoEntry.width && videoEntry.height ? { width, height } : undefined,
+        video_info: {
+          aspect_ratio: [width, height],
+          duration_millis: durationMillis,
+          variants,
+        },
+      });
+    } else if (entry.url) {
+      const photoEntry = entry as FxTwitterPhoto;
+      mediaDetails.push({
+        type: 'photo',
+        media_url_https: photoEntry.url,
+        original_info:
+          photoEntry.width && photoEntry.height
+            ? { width: photoEntry.width, height: photoEntry.height }
+            : undefined,
+        ext_alt_text: photoEntry.altText,
+      });
+    }
+  }
+
+  return {
+    id_str: tweet.id,
+    text: tweet.text,
+    created_at: tweet.created_at,
+    favorite_count: tweet.likes,
+    conversation_count: tweet.replies,
+    retweet_count: tweet.retweets,
+    view_count: typeof tweet.views === 'number' ? tweet.views : undefined,
+    possibly_sensitive: tweet.possibly_sensitive,
+    user: tweet.author
+      ? {
+          id_str: tweet.author.id || '',
+          name: tweet.author.name || 'X User',
+          screen_name: tweet.author.screen_name || 'x',
+          profile_image_url_https: tweet.author.avatar_url,
+        }
+      : undefined,
+    mediaDetails,
+    quoted_tweet: tweet.quote ? normalizeFxTwitterTweet(tweet.quote) : undefined,
+  };
+}
+
+/**
+ * Normalizes a VxTwitter tweet payload into Oxiv's canonical SyndicationTweetResponse shape.
+ */
+function normalizeVxTwitterTweet(tweet: VxTwitterResponse): SyndicationTweetResponse {
+  const mediaDetails: SyndicationMediaItem[] = [];
+
+  for (const item of tweet.media_extended || []) {
+    if (item.type === 'video' || item.type === 'gif') {
+      const width = item.size?.width || 1280;
+      const height = item.size?.height || 720;
+      mediaDetails.push({
+        type: item.type === 'gif' ? 'animated_gif' : 'video',
+        media_url_https: item.thumbnail_url || '',
+        original_info: item.size ? { width, height } : undefined,
+        video_info: {
+          aspect_ratio: [width, height],
+          duration_millis: item.duration_millis,
+          variants: [
+            {
+              url: item.url,
+              content_type: 'video/mp4',
+            },
+          ],
+        },
+      });
+    } else if (item.url) {
+      mediaDetails.push({
+        type: 'photo',
+        media_url_https: item.url,
+        original_info: item.size
+          ? { width: item.size.width, height: item.size.height }
+          : undefined,
+        ext_alt_text: item.altText || undefined,
+      });
+    }
+  }
+
+  return {
+    id_str: tweet.tweetID || tweet.conversationID,
+    text: tweet.text,
+    created_at: tweet.date,
+    favorite_count: tweet.likes,
+    conversation_count: tweet.replies,
+    retweet_count: tweet.retweets,
+    possibly_sensitive: tweet.possibly_sensitive,
+    user:
+      tweet.user_name || tweet.user_screen_name
+        ? {
+            id_str: '',
+            name: tweet.user_name || 'X User',
+            screen_name: tweet.user_screen_name || 'x',
+            profile_image_url_https: tweet.user_profile_image_url,
+          }
+        : undefined,
+    mediaDetails,
+    quoted_tweet: tweet.qrt ? normalizeVxTwitterTweet(tweet.qrt) : undefined,
+  };
+}
+
+/**
+ * Performs a bounded fetch with an AbortController timeout.
+ */
+async function fetchWithTimeout(
+  url: string,
+  headers: HeadersInit,
+  timeoutMs: number
+): Promise<Response> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      headers,
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+/**
+ * Provider 1 (Primary): FxTwitter public JSON API.
+ * Preserves full progressive MP4 bitrate ladders, original master photos, GIFs, and quoted tweets.
+ */
+async function fetchFromFxTwitter(
+  tweetId: string
+): Promise<{ data?: SyndicationTweetResponse; terminalError?: ExtractionPipelineError; failureNote?: string }> {
+  const apiUrl = `https://api.fxtwitter.com/status/${tweetId}`;
+  try {
+    const res = await fetchWithTimeout(
+      apiUrl,
+      {
+        'User-Agent': OXIV_API_UA,
+        Accept: 'application/json',
+      },
+      10000
+    );
+
+    if (res.status === 404) {
+      return {
+        terminalError: new ExtractionPipelineError(
+          'MEDIA_UNREACHABLE',
+          'This post was deleted or does not exist.',
+          {
+            technicalDetail: `FxTwitter returned 404 NOT_FOUND for tweet ${tweetId}`,
+            platform: 'x',
+            statusHint: 422,
+          }
+        ),
+      };
+    }
+
+    if (res.status === 401) {
+      return {
+        terminalError: new ExtractionPipelineError(
+          'MEDIA_UNREACHABLE',
+          'This account is private or suspended.',
+          {
+            technicalDetail: `FxTwitter returned 401 PROTECTED for tweet ${tweetId}`,
+            platform: 'x',
+            statusHint: 422,
+          }
+        ),
+      };
+    }
+
+    if (res.status === 429) {
+      return { failureNote: 'FxTwitter rate-limited (429)' };
+    }
+
+    if (!res.ok) {
+      return { failureNote: `FxTwitter HTTP ${res.status}` };
+    }
+
+    const json = (await res.json()) as FxTwitterResponse;
+    if (json.code === 404 || (!json.tweet && json.message === 'NOT_FOUND')) {
+      return {
+        terminalError: new ExtractionPipelineError(
+          'MEDIA_UNREACHABLE',
+          'This post was deleted or does not exist.',
+          {
+            technicalDetail: `FxTwitter payload returned code ${json.code} for tweet ${tweetId}`,
+            platform: 'x',
+            statusHint: 422,
+          }
+        ),
+      };
+    }
+
+    if (json.code === 401 || json.message === 'PRIVATE_TWEET') {
+      return {
+        terminalError: new ExtractionPipelineError(
+          'MEDIA_UNREACHABLE',
+          'This account is private or suspended.',
+          {
+            technicalDetail: `FxTwitter payload returned ${json.message || json.code} for tweet ${tweetId}`,
+            platform: 'x',
+            statusHint: 422,
+          }
+        ),
+      };
+    }
+
+    if (!json.tweet) {
+      return { failureNote: `FxTwitter returned empty tweet payload (${json.message || 'unknown'})` };
+    }
+
+    return { data: normalizeFxTwitterTweet(json.tweet) };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Unknown error';
+    return { failureNote: `FxTwitter error: ${msg}` };
+  }
+}
+
+/**
+ * Provider 2 (Fallback): VxTwitter public JSON API.
+ */
+async function fetchFromVxTwitter(
+  tweetId: string
+): Promise<{ data?: SyndicationTweetResponse; failureNote?: string }> {
+  const apiUrl = `https://api.vxtwitter.com/Twitter/status/${tweetId}`;
+  try {
+    const res = await fetchWithTimeout(
+      apiUrl,
+      {
+        'User-Agent': OXIV_API_UA,
+        Accept: 'application/json',
+      },
+      10000
+    );
+
+    if (!res.ok) {
+      return { failureNote: `VxTwitter HTTP ${res.status}` };
+    }
+
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return { failureNote: `VxTwitter returned non-JSON (${contentType || 'unknown'})` };
+    }
+
+    const json = (await res.json()) as VxTwitterResponse;
+    if (!json || (!json.tweetID && !json.conversationID && !json.text && !json.media_extended)) {
+      return { failureNote: 'VxTwitter returned empty payload' };
+    }
+
+    return { data: normalizeVxTwitterTweet(json) };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Unknown error';
+    return { failureNote: `VxTwitter error: ${msg}` };
+  }
+}
+
+/**
+ * Provider 3 (Last-Resort Fallback): X Official Syndication CDN.
+ */
+async function fetchFromSyndication(
+  tweetId: string
+): Promise<{ data?: SyndicationTweetResponse; terminalError?: ExtractionPipelineError; failureNote?: string }> {
+  const token = getSyndicationToken(tweetId);
+  const syndicationUrl = `https://cdn.syndication.twimg.com/tweet-result?id=${tweetId}&lang=en&token=${token}`;
+
+  try {
+    const res = await fetchWithTimeout(
+      syndicationUrl,
+      {
+        'User-Agent': DESKTOP_CHROME_UA,
+        Accept: 'application/json, text/plain, */*',
+        Referer: 'https://platform.twitter.com/',
+      },
+      10000
+    );
+
+    if (res.status === 404) {
+      return {
+        terminalError: new ExtractionPipelineError(
+          'MEDIA_UNREACHABLE',
+          'This post was deleted or does not exist.',
+          {
+            technicalDetail: `Syndication endpoint returned 404 for tweet ${tweetId}`,
+            platform: 'x',
+            statusHint: 422,
+          }
+        ),
+      };
+    }
+
+    if (!res.ok) {
+      return { failureNote: `Syndication HTTP ${res.status}` };
+    }
+
+    const body = (await res.json()) as SyndicationTweetResponse;
+    if (body.__typename === 'TweetTombstone' || !body || Object.keys(body).length === 0) {
+      return {
+        terminalError: new ExtractionPipelineError(
+          'MEDIA_UNREACHABLE',
+          'This account is private or suspended.',
+          {
+            technicalDetail: `Tweet ${tweetId} tombstoned or unavailable: ${body.__typename || 'Empty payload'}`,
+            platform: 'x',
+            statusHint: 422,
+          }
+        ),
+      };
+    }
+
+    return { data: body };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Unknown error';
+    return { failureNote: `Syndication error: ${msg}` };
+  }
+}
+
+/**
+ * Fetches normalized tweet metadata through resilient stateless providers:
+ * 1. FxTwitter API (primary — full progressive MP4 ladder + master photos)
+ * 2. VxTwitter API (fallback)
+ * 3. X Syndication CDN (last resort)
+ */
+async function fetchTweetPayload(tweetId: string): Promise<SyndicationTweetResponse> {
+  const notes: string[] = [];
+
+  const fx = await fetchFromFxTwitter(tweetId);
+  if (fx.data) return fx.data;
+  if (fx.terminalError) throw fx.terminalError;
+  if (fx.failureNote) notes.push(fx.failureNote);
+
+  const vx = await fetchFromVxTwitter(tweetId);
+  if (vx.data) return vx.data;
+  if (vx.failureNote) notes.push(vx.failureNote);
+
+  const synd = await fetchFromSyndication(tweetId);
+  if (synd.data) return synd.data;
+  if (synd.terminalError) throw synd.terminalError;
+  if (synd.failureNote) notes.push(synd.failureNote);
+
+  const combined = notes.join(' | ');
+  if (combined.includes('429')) {
+    throw new ExtractionPipelineError(
+      'RATE_LIMITED',
+      'Upstream X extraction rate limit reached. Please wait a moment.',
+      {
+        technicalDetail: combined,
+        platform: 'x',
+        statusHint: 429,
+      }
+    );
+  }
+
+  if (combined.toLowerCase().includes('abort')) {
+    throw new ExtractionPipelineError(
+      'GATEWAY_TIMEOUT',
+      'Connection to X timed out. Please try again.',
+      {
+        technicalDetail: combined,
+        platform: 'x',
+        statusHint: 504,
+      }
+    );
+  }
+
+  throw new ExtractionPipelineError(
+    'EXTRACTION_FAILED',
+    'Failed to fetch X post data from upstream gateways.',
+    {
+      technicalDetail: combined || `All X providers failed for tweet ${tweetId}`,
+      platform: 'x',
+      statusHint: 500,
+    }
+  );
+}
+
+/**
  * High-precision, unauthenticated media extractor for public X (Twitter) posts.
- * Fetches SSR JSON payloads from X Syndication CDN with zero third-party dependencies.
+ * Resolves progressive MP4 ladders, original master photos, looping GIFs, and quoted media.
  */
 export async function extractX(url: string): Promise<MediaResult> {
   let resolvedUrl = sanitizeUrl(url);
@@ -169,92 +718,7 @@ export async function extractX(url: string): Promise<MediaResult> {
     });
   }
 
-  const token = getSyndicationToken(tweetId);
-  const syndicationUrl = `https://cdn.syndication.twimg.com/tweet-result?id=${tweetId}&lang=en&token=${token}`;
-
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 12000);
-
-  let response: Response;
-  try {
-    response = await fetch(syndicationUrl, {
-      headers: {
-        'User-Agent': DESKTOP_CHROME_UA,
-        Accept: 'application/json, text/plain, */*',
-      },
-      signal: controller.signal,
-    });
-  } catch (err: unknown) {
-    clearTimeout(timeoutId);
-    const isTimeout = err instanceof Error && err.name === 'AbortError';
-    if (isTimeout) {
-      throw new ExtractionPipelineError('GATEWAY_TIMEOUT', 'Connection to X timed out. Please try again.', {
-        technicalDetail: `Syndication request exceeded 12s timeout for tweet ${tweetId}`,
-        platform: 'x',
-        statusHint: 504,
-      });
-    }
-    const message = err instanceof Error ? err.message : 'Unknown network failure';
-    throw new ExtractionPipelineError('EXTRACTION_FAILED', 'Failed to connect to X syndication server.', {
-      technicalDetail: `Network fetch error: ${message}`,
-      platform: 'x',
-      statusHint: 500,
-    });
-  } finally {
-    clearTimeout(timeoutId);
-  }
-
-  if (response.status === 404) {
-    throw new ExtractionPipelineError('MEDIA_UNREACHABLE', 'This post was deleted or does not exist.', {
-      technicalDetail: `Syndication endpoint returned 404 for tweet ${tweetId}`,
-      platform: 'x',
-      statusHint: 422,
-    });
-  }
-
-  if (response.status === 429) {
-    throw new ExtractionPipelineError('RATE_LIMITED', 'Upstream X extraction rate limit reached. Please wait a moment.', {
-      technicalDetail: 'Syndication endpoint returned 429 Too Many Requests',
-      platform: 'x',
-      statusHint: 429,
-    });
-  }
-
-  if (response.status === 400) {
-    throw new ExtractionPipelineError('INVALID_URL', 'Invalid X post URL or post ID.', {
-      technicalDetail: `Syndication endpoint returned 400 Bad Request for tweet ${tweetId}`,
-      platform: 'x',
-      statusHint: 400,
-    });
-  }
-
-  if (!response.ok) {
-    throw new ExtractionPipelineError('EXTRACTION_FAILED', `Failed to fetch X post data (${response.status}).`, {
-      technicalDetail: `Syndication endpoint returned HTTP ${response.status} ${response.statusText}`,
-      platform: 'x',
-      statusHint: 500,
-    });
-  }
-
-  let body: SyndicationTweetResponse;
-  try {
-    body = (await response.json()) as SyndicationTweetResponse;
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'JSON parse failure';
-    throw new ExtractionPipelineError('EXTRACTION_FAILED', 'Failed to parse X post payload.', {
-      technicalDetail: `JSON parse exception: ${message}`,
-      platform: 'x',
-      statusHint: 500,
-    });
-  }
-
-  if (body.__typename === 'TweetTombstone' || !body || Object.keys(body).length === 0) {
-    throw new ExtractionPipelineError('MEDIA_UNREACHABLE', 'This account is private or suspended.', {
-      technicalDetail: `Tweet ${tweetId} tombstoned or unavailable: ${body.__typename || 'Empty payload'}`,
-      platform: 'x',
-      statusHint: 422,
-    });
-  }
+  const body = await fetchTweetPayload(tweetId);
 
   // ─── Smart Fallback for Quoted Tweets ───
   let targetTweet = body;
@@ -289,7 +753,9 @@ export async function extractX(url: string): Promise<MediaResult> {
   const authorHandle = user?.screen_name ? `@${user.screen_name}` : '@x';
   const rawAvatar = user?.profile_image_url_https;
   // Upgrade avatar to 400x400 master resolution
-  const authorAvatar = rawAvatar ? rawAvatar.replace('_normal.', '_400x400.') : undefined;
+  const authorAvatar = rawAvatar
+    ? rawAvatar.replace(/_(normal|200x200|bigger)\./, '_400x400.')
+    : undefined;
 
   const author: MediaAuthor = {
     name: authorName,
@@ -394,14 +860,16 @@ export async function extractX(url: string): Promise<MediaResult> {
   } else {
     // ─── Case 2: Photo Post (1 to 4 Images) ───
     const photoMedia = mediaDetails.filter((m): m is SyndicationMediaPhoto => m.type === 'photo');
-    thumbnail = photoMedia[0]?.media_url_https || '';
+    thumbnail = photoMedia[0]?.media_url_https
+      ? withTwitterImageSize(photoMedia[0].media_url_https, 'large')
+      : '';
     if (photoMedia[0]?.original_info) {
       dimensions = `${photoMedia[0].original_info.width}x${photoMedia[0].original_info.height}`;
     }
 
     if (photoMedia.length === 1) {
       const p = photoMedia[0];
-      const masterUrl = `${p.media_url_https}?name=orig`;
+      const masterUrl = withTwitterImageSize(p.media_url_https, 'orig');
       const sizeBytes = await getRealContentLength(masterUrl);
       const res = p.original_info ? `${p.original_info.width}x${p.original_info.height}` : dimensions;
 
@@ -412,7 +880,7 @@ export async function extractX(url: string): Promise<MediaResult> {
         quality: 'Master 100%',
         resolution: res,
         extension: 'jpg',
-        size: formatBytes(sizeBytes),
+        size: sizeBytes && sizeBytes > 0 ? formatBytes(sizeBytes) : 'Direct Stream',
         downloadUrl: masterUrl,
         isLossless: true,
       });
@@ -422,13 +890,13 @@ export async function extractX(url: string): Promise<MediaResult> {
       itemCount = photoMedia.length;
 
       items = photoMedia.map((photo, index) => {
-        const masterUrl = `${photo.media_url_https}?name=orig`;
+        const masterUrl = withTwitterImageSize(photo.media_url_https, 'orig');
         const res = photo.original_info ? `${photo.original_info.width}x${photo.original_info.height}` : undefined;
         return {
           id: `x-photo-${index + 1}`,
           type: 'image',
           url: masterUrl,
-          thumbnail: `${photo.media_url_https}?name=small`,
+          thumbnail: withTwitterImageSize(photo.media_url_https, 'small'),
           resolution: res,
           extension: 'jpg',
           label: `Photo ${index + 1}`,
@@ -450,7 +918,7 @@ export async function extractX(url: string): Promise<MediaResult> {
       // Add individual photo stream download rows
       for (let i = 0; i < photoMedia.length; i++) {
         const p = photoMedia[i];
-        const masterUrl = `${p.media_url_https}?name=orig`;
+        const masterUrl = withTwitterImageSize(p.media_url_https, 'orig');
         const res = p.original_info ? `${p.original_info.width}x${p.original_info.height}` : undefined;
 
         formats.push({
@@ -486,7 +954,13 @@ export async function extractX(url: string): Promise<MediaResult> {
     mediaSource,
     stats: {
       likes: formatCount(targetTweet.favorite_count ?? body.favorite_count),
-      views: formatCount(targetTweet.conversation_count ?? body.conversation_count),
+      views: formatCount(
+        targetTweet.view_count ??
+          body.view_count ??
+          targetTweet.conversation_count ??
+          body.conversation_count
+      ),
+      shares: formatCount(targetTweet.retweet_count ?? body.retweet_count),
     },
   };
 
