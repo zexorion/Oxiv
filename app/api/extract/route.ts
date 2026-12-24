@@ -10,10 +10,24 @@ import { ApiResponse, MediaResult } from '@/types';
 
 export const dynamic = 'force-dynamic';
 
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+};
+
+function jsonResponse<T>(body: T, status = 200): NextResponse<T> {
+  return NextResponse.json(body, { status, headers: CORS_HEADERS });
+}
+
+export async function OPTIONS() {
+  return new NextResponse(null, { status: 204, headers: CORS_HEADERS });
+}
+
 async function handleExtraction(url: string, lookup: LookupResult): Promise<NextResponse<ApiResponse>> {
   // Tier 3: Invalid URL or completely unrecognized domain
   if (lookup.status === 'invalid' || lookup.status === 'no-match') {
-    return NextResponse.json(
+    return jsonResponse<ApiResponse>(
       {
         success: false,
         error: {
@@ -23,13 +37,13 @@ async function handleExtraction(url: string, lookup: LookupResult): Promise<Next
           statusHint: 400,
         },
       },
-      { status: 400 }
+      400
     );
   }
 
   // Tier 2B: Recognized platform with NO immediate support roadmap (Reddit, Snapchat, etc.)
   if (lookup.status === 'unsupported' && lookup.platform) {
-    return NextResponse.json(
+    return jsonResponse<ApiResponse>(
       {
         success: false,
         error: {
@@ -40,13 +54,13 @@ async function handleExtraction(url: string, lookup: LookupResult): Promise<Next
           statusHint: 400,
         },
       },
-      { status: 400 }
+      400
     );
   }
 
   // Tier 2A: Planned platforms under active deployment (Instagram, X) -> HTTP 503
   if ((lookup.status === 'planned' || lookup.status === 'next') && lookup.platform) {
-    return NextResponse.json(
+    return jsonResponse<ApiResponse>(
       {
         success: false,
         error: {
@@ -58,7 +72,7 @@ async function handleExtraction(url: string, lookup: LookupResult): Promise<Next
           statusHint: 503,
         },
       },
-      { status: 503 }
+      503
     );
   }
 
@@ -80,13 +94,13 @@ async function handleExtraction(url: string, lookup: LookupResult): Promise<Next
         throw new Error(`Unsupported live platform: ${lookup.platform.id}`);
       }
 
-      return NextResponse.json({
+      return jsonResponse<ApiResponse>({
         success: true,
         data: mediaResult,
       });
     } catch (error: unknown) {
       if (error instanceof ExtractionPipelineError) {
-        return NextResponse.json(
+        return jsonResponse<ApiResponse>(
           {
             success: false,
             error: {
@@ -97,13 +111,13 @@ async function handleExtraction(url: string, lookup: LookupResult): Promise<Next
               statusHint: error.statusHint,
             },
           },
-          { status: error.statusHint }
+          error.statusHint
         );
       }
 
       const errorMessage = error instanceof Error ? error.message : 'Internal extraction pipeline error.';
       console.error('API /api/extract Unhandled Error:', error);
-      return NextResponse.json(
+      return jsonResponse<ApiResponse>(
         {
           success: false,
           error: {
@@ -112,13 +126,13 @@ async function handleExtraction(url: string, lookup: LookupResult): Promise<Next
             statusHint: 500,
           },
         },
-        { status: 500 }
+        500
       );
     }
   }
 
   // Fallback if any unmapped condition
-  return NextResponse.json(
+  return jsonResponse<ApiResponse>(
     {
       success: false,
       error: {
@@ -127,7 +141,7 @@ async function handleExtraction(url: string, lookup: LookupResult): Promise<Next
         statusHint: 400,
       },
     },
-    { status: 400 }
+    400
   );
 }
 
@@ -137,7 +151,7 @@ export async function POST(request: NextRequest): Promise<NextResponse<ApiRespon
     try {
       body = await request.json();
     } catch {
-      return NextResponse.json(
+      return jsonResponse<ApiResponse>(
         {
           success: false,
           error: {
@@ -146,13 +160,13 @@ export async function POST(request: NextRequest): Promise<NextResponse<ApiRespon
             statusHint: 400,
           },
         },
-        { status: 400 }
+        400
       );
     }
 
     const rawUrl = body?.url;
     if (!rawUrl || typeof rawUrl !== 'string') {
-      return NextResponse.json(
+      return jsonResponse<ApiResponse>(
         {
           success: false,
           error: {
@@ -161,7 +175,7 @@ export async function POST(request: NextRequest): Promise<NextResponse<ApiRespon
             statusHint: 400,
           },
         },
-        { status: 400 }
+        400
       );
     }
 
@@ -169,7 +183,7 @@ export async function POST(request: NextRequest): Promise<NextResponse<ApiRespon
       .replace(/[\u200B-\u200D\uFEFF\u200E\u200F\u202A-\u202E]/g, '')
       .trim();
     if (!sanitizedUrl) {
-      return NextResponse.json(
+      return jsonResponse<ApiResponse>(
         {
           success: false,
           error: {
@@ -178,7 +192,7 @@ export async function POST(request: NextRequest): Promise<NextResponse<ApiRespon
             statusHint: 400,
           },
         },
-        { status: 400 }
+        400
       );
     }
 
@@ -186,7 +200,7 @@ export async function POST(request: NextRequest): Promise<NextResponse<ApiRespon
     return handleExtraction(sanitizedUrl, lookup);
   } catch (error: unknown) {
     console.error('API /api/extract POST Error:', error);
-    return NextResponse.json(
+    return jsonResponse<ApiResponse>(
       {
         success: false,
         error: {
@@ -195,7 +209,7 @@ export async function POST(request: NextRequest): Promise<NextResponse<ApiRespon
           statusHint: 500,
         },
       },
-      { status: 500 }
+      500
     );
   }
 }
@@ -205,7 +219,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const url = searchParams.get('url');
 
   if (!url) {
-    return NextResponse.json({
+    return jsonResponse({
       status: 'active',
       service: 'Oxiv Media Extraction Engine',
       supportedLive: ['tiktok', 'instagram', 'pinterest', 'facebook', 'x'],
