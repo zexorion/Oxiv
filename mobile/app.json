@@ -34,13 +34,6 @@
         "READ_MEDIA_VIDEO",
         "WRITE_EXTERNAL_STORAGE"
       ],
-      "intentFilters": [
-        {
-          "action": "SEND",
-          "category": ["DEFAULT"],
-          "data": [{ "mimeType": "text/plain" }]
-        }
-      ],
       "predictiveBackGestureEnabled": false
     },
     "web": {
@@ -49,6 +42,16 @@
     },
     "plugins": [
       "expo-router",
+      [
+        "expo-share-intent",
+        {
+          "androidIntentFilters": ["text/*"],
+          "iosActivationRules": {
+            "NSExtensionActivationSupportsWebURLWithMaxCount": 1,
+            "NSExtensionActivationSupportsText": true
+          }
+        }
+      ],
       [
         "expo-media-library",
         {

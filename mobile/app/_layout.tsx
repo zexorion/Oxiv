@@ -1,8 +1,10 @@
 import React, { useEffect } from 'react';
-import { Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
 import * as Linking from 'expo-linking';
+import Constants, { ExecutionEnvironment } from 'expo-constants';
+import { ShareIntentProvider, useShareIntentContext } from 'expo-share-intent';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
   useFonts,
@@ -27,6 +29,10 @@ import { extractFirstUrl, lookupPlatform } from '@/lib/platformRegistry';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
+// Disable native ShareIntent module inside Expo Go so dev testing works seamlessly;
+// enabled automatically in standalone APKs and Dev Builds.
+const IS_EXPO_GO = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
+
 function extractUrlFromDeepLink(rawUrl: string | null): string | null {
   if (!rawUrl) return null;
   try {
@@ -47,22 +53,43 @@ function extractUrlFromDeepLink(rawUrl: string | null): string | null {
 function RootNavigator() {
   const { isDark, colors } = useTheme();
   const { queueExternalUrl } = useAppState();
+  const router = useRouter();
+  const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntentContext();
 
+  // 1. Native Share Sheet (Android SEND intent / iOS Share Extension)
+  useEffect(() => {
+    if (!hasShareIntent) return;
+    const rawShared = shareIntent.webUrl || shareIntent.text || '';
+    const extracted = extractFirstUrl(rawShared);
+    if (extracted) {
+      queueExternalUrl(extracted);
+      router.replace('/');
+    }
+    resetShareIntent();
+  }, [hasShareIntent, shareIntent, queueExternalUrl, resetShareIntent, router]);
+
+  // 2. Custom URL Scheme Deep Links (oxiv://extract?url=...)
   useEffect(() => {
     Linking.getInitialURL()
       .then((initial) => {
         const extracted = extractUrlFromDeepLink(initial);
-        if (extracted) queueExternalUrl(extracted);
+        if (extracted) {
+          queueExternalUrl(extracted);
+          router.replace('/');
+        }
       })
       .catch(() => {});
 
     const sub = Linking.addEventListener('url', ({ url }) => {
       const extracted = extractUrlFromDeepLink(url);
-      if (extracted) queueExternalUrl(extracted);
+      if (extracted) {
+        queueExternalUrl(extracted);
+        router.replace('/');
+      }
     });
 
     return () => sub.remove();
-  }, [queueExternalUrl]);
+  }, [queueExternalUrl, router]);
 
   return (
     <>
@@ -108,14 +135,22 @@ export default function RootLayout() {
   }
 
   return (
-    <SafeAreaProvider>
-      <ThemeProvider>
-        <I18nProvider>
-          <AppStateProvider>
-            <RootNavigator />
-          </AppStateProvider>
-        </I18nProvider>
-      </ThemeProvider>
-    </SafeAreaProvider>
+    <ShareIntentProvider
+      options={{
+        disabled: IS_EXPO_GO,
+        resetOnBackground: true,
+        scheme: 'oxiv',
+      }}
+    >
+      <SafeAreaProvider>
+        <ThemeProvider>
+          <I18nProvider>
+            <AppStateProvider>
+              <RootNavigator />
+            </AppStateProvider>
+          </I18nProvider>
+        </ThemeProvider>
+      </SafeAreaProvider>
+    </ShareIntentProvider>
   );
 }

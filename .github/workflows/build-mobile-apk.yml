@@ -1,0 +1,94 @@
+name: Build & Release Oxiv Mobile APK
+
+on:
+  push:
+    tags:
+      - 'v*-mobile'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release version tag (e.g. v1.0.0-mobile). Publishes a GitHub Release with the APK attached.'
+        required: true
+        default: 'v1.0.0-mobile'
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release version tag
+        id: version
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            TAG="${{ github.event.inputs.release_tag }}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=Oxiv-${TAG}.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install mobile dependencies
+        working-directory: mobile
+        run: npm ci --legacy-peer-deps
+
+      - name: Typecheck mobile app
+        working-directory: mobile
+        run: npm run typecheck
+
+      - name: Prebuild native Android project
+        working-directory: mobile
+        run: npx expo prebuild --platform android --clean --no-install
+
+      - name: Build release APK
+        working-directory: mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Prepare versioned APK
+        working-directory: mobile
+        run: |
+          APK_PATH=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          echo "Found APK: $APK_PATH"
+          cp "$APK_PATH" "${{ steps.version.outputs.apk_name }}"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.version.outputs.apk_name }}
+          path: mobile/${{ steps.version.outputs.apk_name }}
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: ${{ steps.version.outputs.tag != '' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: Oxiv Mobile ${{ steps.version.outputs.tag }}
+          body: |
+            ## Oxiv Mobile (${{ steps.version.outputs.tag }})
+
+            Installable Android APK for **Oxiv** (Monochrome Gridlines Edition).
+
+            ### Highlights
+            - **1:1 Monochrome Gridlines UI** matching `oxivdl.vercel.app` (living **Oxi** mascot, numbered drawer menu, dark & light themes, EN / AR RTL)
+            - **Native Gallery Saving** — saves videos, photos, and full albums/carousels directly into the `Oxiv` gallery album with live progress
+            - **Direct Share → Oxiv** — share any link from TikTok, Instagram, Facebook, Pinterest, or X straight to Oxiv for instant extraction
+            - **Smart Clipboard & Local Zero-Retention Recents** — detects supported copied links automatically; zero server storage
+          files: mobile/${{ steps.version.outputs.apk_name }}
