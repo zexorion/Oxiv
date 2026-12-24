@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { View, Text, Pressable, ScrollView, StyleSheet, Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Coffee, ExternalLink, Globe } from 'lucide-react-native';
+import * as Clipboard from 'expo-clipboard';
+import { Coffee, ExternalLink, Globe, Copy, Check } from 'lucide-react-native';
 import Svg, { Path } from 'react-native-svg';
 import { useTheme } from '@/theme/ThemeContext';
 import { useI18n } from '@/i18n/I18nContext';
@@ -9,6 +10,9 @@ import { useAppState } from '@/context/AppStateContext';
 import { FONTS } from '@/theme/tokens';
 import { Navbar } from '@/components/Navbar';
 import { Oxi } from '@/components/Oxi';
+
+const BMC_URL = 'https://buymeacoffee.com/zexorion';
+const BMC_LABEL = 'buymeacoffee.com/zexorion';
 
 function GithubMark({ size = 18, color }: { size?: number; color: string }) {
   return (
@@ -22,6 +26,16 @@ export default function SupportScreen() {
   const { colors } = useTheme();
   const { t, isRTL } = useI18n();
   const { triggerHaptic } = useAppState();
+  const [bmcCopied, setBmcCopied] = useState(false);
+
+  const handleCopyBmc = async () => {
+    triggerHaptic('light');
+    try {
+      await Clipboard.setStringAsync(BMC_URL);
+      setBmcCopied(true);
+      setTimeout(() => setBmcCopied(false), 2000);
+    } catch {}
+  };
 
   return (
     <SafeAreaView
@@ -43,7 +57,7 @@ export default function SupportScreen() {
           </Text>
         </View>
 
-        {/* Buy Me a Coffee Card */}
+        {/* Direct Buy Me a Coffee Card (matches web BuyMeCoffeeCard.tsx) */}
         <View
           style={[
             styles.card,
@@ -72,7 +86,7 @@ export default function SupportScreen() {
           <Pressable
             onPress={() => {
               triggerHaptic('light');
-              Linking.openURL('https://oxivdl.vercel.app/support');
+              Linking.openURL(BMC_URL);
             }}
             style={({ pressed }) => [
               styles.primaryBtn,
@@ -83,6 +97,31 @@ export default function SupportScreen() {
               {t.support.bmcBtn}
             </Text>
             <ExternalLink size={14} color={colors.btnPrimaryFg} />
+          </Pressable>
+
+          <Pressable
+            onPress={handleCopyBmc}
+            style={[
+              styles.copyLinkBar,
+              { borderColor: colors.hairline },
+            ]}
+          >
+            <Text style={[styles.copyLinkText, { color: colors.muted }]}>{BMC_LABEL}</Text>
+            <View style={styles.copyBadge}>
+              {bmcCopied ? (
+                <Check size={13} color={colors.success} />
+              ) : (
+                <Copy size={13} color={colors.muted} />
+              )}
+              <Text
+                style={[
+                  styles.copyBadgeText,
+                  { color: bmcCopied ? colors.success : colors.muted },
+                ]}
+              >
+                {bmcCopied ? t.settings.endpointSaved : 'Copy'}
+              </Text>
+            </View>
           </Pressable>
         </View>
 
@@ -243,6 +282,29 @@ const styles = StyleSheet.create({
   primaryBtnText: {
     fontFamily: FONTS.monoBold,
     fontSize: 12,
+  },
+  copyLinkBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+  },
+  copyLinkText: {
+    fontFamily: FONTS.mono,
+    fontSize: 11,
+  },
+  copyBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  copyBadgeText: {
+    fontFamily: FONTS.monoBold,
+    fontSize: 11,
   },
   secondaryBtn: {
     flexDirection: 'row',

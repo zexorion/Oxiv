@@ -47,6 +47,12 @@ export interface MobileTranslations {
     saveToGallery: string;
     saveAudio: string;
     saveAllGallery: (count: number) => string;
+    saveCurrentPhoto: (index: number) => string;
+    selectPhotos: (count: number) => string;
+    selectPhotosTitle: string;
+    selectAll: string;
+    deselectAll: string;
+    saveSelected: (count: number) => string;
     downloading: (percent: number) => string;
     savingToGallery: string;
     savingBatch: (current: number, total: number) => string;
@@ -181,6 +187,12 @@ export const en: MobileTranslations = {
     saveToGallery: 'Save',
     saveAudio: 'Save Audio',
     saveAllGallery: (count) => `Save All ${count} Items to Gallery`,
+    saveCurrentPhoto: (idx) => `Save #${idx}`,
+    selectPhotos: (count) => `Select Photos (${count})`,
+    selectPhotosTitle: 'Select Media to Save',
+    selectAll: 'Select All',
+    deselectAll: 'Clear',
+    saveSelected: (count) => `Save Selected (${count})`,
     downloading: (pct) => (pct > 0 ? `${pct}%` : 'Fetching...'),
     savingToGallery: 'Saving...',
     savingBatch: (cur, total) => `Saving ${cur}/${total}...`,
@@ -342,6 +354,12 @@ export const ar: MobileTranslations = {
     saveToGallery: 'حفظ',
     saveAudio: 'حفظ الصوت',
     saveAllGallery: (count) => `حفظ الكل (${count}) في المعرض`,
+    saveCurrentPhoto: (idx) => `حفظ رقم #${idx}`,
+    selectPhotos: (count) => `اختيار صور (${count})`,
+    selectPhotosTitle: 'اختر العناصر للحفظ',
+    selectAll: 'تحديد الكل',
+    deselectAll: 'إلغاء التحديد',
+    saveSelected: (count) => `حفظ المحدد (${count})`,
     downloading: (pct) => (pct > 0 ? `${pct}%` : 'جاري التحميل...'),
     savingToGallery: 'جاري الحفظ...',
     savingBatch: (cur, total) => `حفظ ${cur} من ${total}...`,

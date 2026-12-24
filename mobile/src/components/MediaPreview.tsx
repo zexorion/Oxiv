@@ -8,7 +8,9 @@ import {
   Dimensions,
   ActivityIndicator,
   Alert,
+  Modal,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import {
@@ -23,6 +25,8 @@ import {
   Eye,
   Heart,
   Play,
+  Grid,
+  X,
 } from 'lucide-react-native';
 import { DownloadState, MediaFormat, MediaItem, MediaResult } from '@/types';
 import { useTheme } from '@/theme/ThemeContext';
@@ -44,10 +48,9 @@ interface MediaPreviewProps {
 
 const SCREEN_WIDTH = Dimensions.get('window').width;
 const PREVIEW_WIDTH = SCREEN_WIDTH - 36;
+const GRID_GAP = 8;
+const GRID_THUMB_SIZE = Math.floor((SCREEN_WIDTH - 36 - GRID_GAP * 2) / 3);
 
-/**
- * Only mounts the native VideoView once the user taps Play — keeps scrolling at 60fps.
- */
 function ActiveVideoPlayer({ uri }: { uri: string }) {
   const player = useVideoPlayer(uri, (p) => {
     p.loop = true;
@@ -76,16 +79,27 @@ export const MediaPreview = React.memo(function MediaPreview({
   const [isPlayingVideo, setIsPlayingVideo] = useState(false);
   const [downloadStates, setDownloadStates] = useState<Record<string, DownloadState>>({});
   const [batchState, setBatchState] = useState<DownloadState>({ status: 'idle', progress: 0 });
+  const [currentItemState, setCurrentItemState] = useState<DownloadState>({
+    status: 'idle',
+    progress: 0,
+  });
+
+  // Compact Photo Picker Modal state (replaces 16+ individual photo cards)
+  const [isPickerOpen, setIsPickerOpen] = useState(false);
+  const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
+
+  const collectionItems: MediaItem[] = useMemo(() => media.items ?? [], [media.items]);
+  const isCarousel = collectionItems.length > 1;
 
   useEffect(() => {
     setIsPlayingVideo(false);
     setActiveSlide(0);
     setDownloadStates({});
     setBatchState({ status: 'idle', progress: 0 });
-  }, [media.id]);
-
-  const collectionItems: MediaItem[] = useMemo(() => media.items ?? [], [media.items]);
-  const isCarousel = collectionItems.length > 1;
+    setCurrentItemState({ status: 'idle', progress: 0 });
+    setIsPickerOpen(false);
+    setSelectedIndices(new Set(collectionItems.map((_, i) => i)));
+  }, [media.id, collectionItems]);
 
   const primaryVideoUrl = useMemo(() => {
     if (isCarousel) return null;
@@ -95,18 +109,30 @@ export const MediaPreview = React.memo(function MediaPreview({
     return vid?.downloadUrl ?? null;
   }, [media.formats, isCarousel]);
 
+  /**
+   * For multi-item photo/video albums (isCarousel), we consolidate all individual
+   * image streams into the compact Collection Box + Photo Picker Modal, and only
+   * show extra distinct streams (e.g. Isolated Soundtrack MP3) below!
+   */
   const downloadableFormats = useMemo(
     () =>
-      media.formats.filter(
-        (f) => f.type !== 'archive' && f.downloadUrl && f.downloadUrl.startsWith('http')
-      ),
-    [media.formats]
+      media.formats.filter((f) => {
+        if (f.type === 'archive' || !f.downloadUrl || !f.downloadUrl.startsWith('http')) {
+          return false;
+        }
+        if (isCarousel && f.type === 'image') {
+          return false;
+        }
+        return true;
+      }),
+    [media.formats, isCarousel]
   );
 
   const onViewableItemsChanged = useCallback(
     ({ viewableItems }: { viewableItems: Array<{ index?: number | null }> }) => {
       if (viewableItems.length > 0 && typeof viewableItems[0].index === 'number') {
         setActiveSlide(viewableItems[0].index);
+        setCurrentItemState({ status: 'idle', progress: 0 });
       }
     },
     []
@@ -161,20 +187,61 @@ export const MediaPreview = React.memo(function MediaPreview({
     }
   };
 
-  const handleSaveAllCollection = async () => {
-    if (collectionItems.length === 0) return;
+  const handleSaveCurrentSlide = async () => {
+    const current = collectionItems[activeSlide];
+    if (!current) return;
+    triggerHaptic('light');
+    setCurrentItemState({ status: 'downloading', progress: 0 });
+
+    try {
+      await downloadAndSaveFormat({
+        format: {
+          id: current.id,
+          type: current.type === 'video' ? 'video' : 'image',
+          label: current.label || `Item ${activeSlide + 1}`,
+          extension: current.extension || (current.type === 'video' ? 'mp4' : 'jpg'),
+          size: current.size || '',
+          downloadUrl: current.url,
+        },
+        title: `${media.title || media.platform}_${activeSlide + 1}`,
+        apiBaseUrl: settings.apiBaseUrl,
+        albumName: settings.saveAlbumName,
+        onProgress: ({ stage, progress }) => {
+          setCurrentItemState({
+            status: stage === 'saving' ? 'saving' : 'downloading',
+            progress,
+          });
+        },
+      });
+      triggerHaptic('success');
+      setCurrentItemState({ status: 'saved', progress: 1 });
+    } catch (err: unknown) {
+      triggerHaptic('error');
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const displayMsg =
+        rawMsg === 'PERMISSION_DENIED'
+          ? t.preview.permissionDenied
+          : `${t.preview.downloadFailed}\n\n${rawMsg}`;
+      setCurrentItemState({ status: 'error', progress: 0, error: displayMsg });
+      Alert.alert(t.preview.downloadFailed, displayMsg);
+    }
+  };
+
+  const handleSaveBatch = async (targetItems: MediaItem[]) => {
+    if (targetItems.length === 0) return;
     triggerHaptic('medium');
+    setIsPickerOpen(false);
 
     setBatchState({
       status: 'downloading',
       progress: 0,
       batchCurrent: 1,
-      batchTotal: collectionItems.length,
+      batchTotal: targetItems.length,
     });
 
     try {
       const savedCount = await downloadCollectionToGallery({
-        items: collectionItems,
+        items: targetItems,
         title: media.title || `oxiv_${media.platform}`,
         apiBaseUrl: settings.apiBaseUrl,
         albumName: settings.saveAlbumName,
@@ -194,7 +261,7 @@ export const MediaPreview = React.memo(function MediaPreview({
         status: 'saved',
         progress: 1,
         batchCurrent: savedCount,
-        batchTotal: collectionItems.length,
+        batchTotal: targetItems.length,
       });
     } catch (err: unknown) {
       triggerHaptic('error');
@@ -206,6 +273,16 @@ export const MediaPreview = React.memo(function MediaPreview({
       setBatchState({ status: 'error', progress: 0, error: displayMsg });
       Alert.alert(t.preview.downloadFailed, displayMsg);
     }
+  };
+
+  const toggleSelectIndex = (idx: number) => {
+    triggerHaptic('light');
+    setSelectedIndices((prev) => {
+      const next = new Set(prev);
+      if (next.has(idx)) next.delete(idx);
+      else next.add(idx);
+      return next;
+    });
   };
 
   const renderFormatIcon = (type: MediaFormat['type']) => {
@@ -429,201 +506,449 @@ export const MediaPreview = React.memo(function MediaPreview({
         </View>
       </View>
 
-      {/* Batch Save All Button for Albums / Carousels */}
+      {/* Compact Consolidated Collection Controls (Replaces 16+ stacked Photo cards!) */}
       {isCarousel && (
-        <Pressable
-          onPress={handleSaveAllCollection}
-          disabled={batchState.status === 'downloading'}
-          style={({ pressed }) => [
-            styles.batchCard,
-            {
-              backgroundColor: colors.btnPrimaryBg,
-              opacity: pressed ? 0.88 : 1,
-            },
-          ]}
-        >
-          <View style={styles.batchRow}>
-            {batchState.status === 'downloading' ? (
-              <ActivityIndicator size="small" color={colors.btnPrimaryFg} />
-            ) : batchState.status === 'saved' ? (
-              <Check size={16} color={colors.btnPrimaryFg} strokeWidth={2.6} />
-            ) : (
-              <Layers size={16} color={colors.btnPrimaryFg} />
-            )}
-            <Text style={[styles.batchText, { color: colors.btnPrimaryFg }]}>
-              {batchState.status === 'downloading'
-                ? t.preview.savingBatch(
-                    batchState.batchCurrent ?? 1,
-                    batchState.batchTotal ?? collectionItems.length
-                  )
-                : batchState.status === 'saved'
-                  ? t.preview.savedBatch(batchState.batchCurrent ?? collectionItems.length)
-                  : t.preview.saveAllGallery(collectionItems.length)}
-            </Text>
-          </View>
-          {batchState.status === 'downloading' && (
-            <View style={[styles.progressTrack, { backgroundColor: 'rgba(128,128,128,0.28)' }]}>
-              <View
-                style={[
-                  styles.progressFill,
-                  {
-                    width: `${Math.max(5, Math.round(batchState.progress * 100))}%`,
-                    backgroundColor: colors.btnPrimaryFg,
-                  },
-                ]}
-              />
-            </View>
-          )}
-        </Pressable>
-      )}
-
-      {/* Available Streams Section */}
-      <View style={styles.streamsHeader}>
-        <Text
+        <View
           style={[
-            styles.sectionLabel,
-            { color: colors.muted, textAlign: isRTL ? 'right' : 'left' },
+            styles.collectionBox,
+            { backgroundColor: colors.surfaceCard, borderColor: colors.hairline },
           ]}
         >
-          {t.preview.availableStreams} ({downloadableFormats.length})
-        </Text>
-      </View>
+          {/* Save All Primary Action */}
+          <Pressable
+            onPress={() => handleSaveBatch(collectionItems)}
+            disabled={batchState.status === 'downloading'}
+            style={({ pressed }) => [
+              styles.batchCard,
+              {
+                backgroundColor: colors.btnPrimaryBg,
+                opacity: pressed ? 0.88 : 1,
+              },
+            ]}
+          >
+            <View style={styles.batchRow}>
+              {batchState.status === 'downloading' ? (
+                <ActivityIndicator size="small" color={colors.btnPrimaryFg} />
+              ) : batchState.status === 'saved' ? (
+                <Check size={16} color={colors.btnPrimaryFg} strokeWidth={2.6} />
+              ) : (
+                <Layers size={16} color={colors.btnPrimaryFg} />
+              )}
+              <Text style={[styles.batchText, { color: colors.btnPrimaryFg }]}>
+                {batchState.status === 'downloading'
+                  ? t.preview.savingBatch(
+                      batchState.batchCurrent ?? 1,
+                      batchState.batchTotal ?? collectionItems.length
+                    )
+                  : batchState.status === 'saved'
+                    ? t.preview.savedBatch(batchState.batchCurrent ?? collectionItems.length)
+                    : t.preview.saveAllGallery(collectionItems.length)}
+              </Text>
+            </View>
+            {batchState.status === 'downloading' && (
+              <View style={[styles.progressTrack, { backgroundColor: 'rgba(128,128,128,0.28)' }]}>
+                <View
+                  style={[
+                    styles.progressFill,
+                    {
+                      width: `${Math.max(5, Math.round(batchState.progress * 100))}%`,
+                      backgroundColor: colors.btnPrimaryFg,
+                    },
+                  ]}
+                />
+              </View>
+            )}
+          </Pressable>
 
-      <View style={styles.formatsList}>
-        {downloadableFormats.map((fmt) => {
-          const state = downloadStates[fmt.id] ?? { status: 'idle', progress: 0 };
-          const shareState = downloadStates[`${fmt.id}_share`] ?? { status: 'idle', progress: 0 };
-          const isBusy = state.status === 'downloading' || state.status === 'saving';
-          const isSaved = state.status === 'saved';
-          const pct = Math.round(state.progress * 100);
-
-          return (
-            <View
-              key={fmt.id}
-              style={[
-                styles.formatCard,
+          {/* Compact Secondary Row: Save Current Slide + Select Specific Photos Modal */}
+          <View
+            style={[
+              styles.collectionSecondaryRow,
+              { flexDirection: isRTL ? 'row-reverse' : 'row' },
+            ]}
+          >
+            <Pressable
+              onPress={handleSaveCurrentSlide}
+              disabled={currentItemState.status === 'downloading'}
+              style={({ pressed }) => [
+                styles.collectionSubBtn,
                 {
-                  backgroundColor: colors.surfaceCard,
-                  borderColor: isSaved ? colors.success : colors.hairline,
+                  backgroundColor:
+                    currentItemState.status === 'saved'
+                      ? colors.successBg
+                      : colors.surfaceElevated,
+                  borderColor:
+                    currentItemState.status === 'saved' ? colors.success : colors.hairline,
+                  opacity: pressed ? 0.8 : 1,
                 },
               ]}
             >
-              <View
+              {currentItemState.status === 'downloading' ||
+              currentItemState.status === 'saving' ? (
+                <ActivityIndicator size="small" color={colors.ink} />
+              ) : currentItemState.status === 'saved' ? (
+                <Check size={14} color={colors.success} strokeWidth={2.5} />
+              ) : (
+                <Download size={14} color={colors.ink} />
+              )}
+              <Text
                 style={[
-                  styles.formatTop,
-                  { flexDirection: isRTL ? 'row-reverse' : 'row' },
+                  styles.collectionSubText,
+                  {
+                    color:
+                      currentItemState.status === 'saved' ? colors.success : colors.ink,
+                  },
                 ]}
               >
+                {currentItemState.status === 'saved'
+                  ? t.preview.saved
+                  : t.preview.saveCurrentPhoto(activeSlide + 1)}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                triggerHaptic('light');
+                setIsPickerOpen(true);
+              }}
+              disabled={batchState.status === 'downloading'}
+              style={({ pressed }) => [
+                styles.collectionSubBtn,
+                {
+                  backgroundColor: colors.surfaceElevated,
+                  borderColor: colors.hairline,
+                  opacity: pressed ? 0.8 : 1,
+                },
+              ]}
+            >
+              <Grid size={14} color={colors.ink} />
+              <Text style={[styles.collectionSubText, { color: colors.ink }]}>
+                {t.preview.selectPhotos(collectionItems.length)}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      )}
+
+      {/* Available Streams Section (Single Media or Extra Audio/Video Tracks) */}
+      {downloadableFormats.length > 0 && (
+        <>
+          <View style={styles.streamsHeader}>
+            <Text
+              style={[
+                styles.sectionLabel,
+                { color: colors.muted, textAlign: isRTL ? 'right' : 'left' },
+              ]}
+            >
+              {t.preview.availableStreams} ({downloadableFormats.length})
+            </Text>
+          </View>
+
+          <View style={styles.formatsList}>
+            {downloadableFormats.map((fmt) => {
+              const state = downloadStates[fmt.id] ?? { status: 'idle', progress: 0 };
+              const shareState = downloadStates[`${fmt.id}_share`] ?? {
+                status: 'idle',
+                progress: 0,
+              };
+              const isBusy = state.status === 'downloading' || state.status === 'saving';
+              const isSaved = state.status === 'saved';
+              const pct = Math.round(state.progress * 100);
+
+              return (
                 <View
+                  key={fmt.id}
                   style={[
-                    styles.formatIconBox,
-                    { backgroundColor: colors.surfaceElevated, borderColor: colors.hairline },
+                    styles.formatCard,
+                    {
+                      backgroundColor: colors.surfaceCard,
+                      borderColor: isSaved ? colors.success : colors.hairline,
+                    },
                   ]}
                 >
-                  {renderFormatIcon(fmt.type)}
-                </View>
-
-                <View
-                  style={[
-                    styles.formatInfo,
-                    { alignItems: isRTL ? 'flex-end' : 'flex-start' },
-                  ]}
-                >
-                  <Text numberOfLines={1} style={[styles.formatLabel, { color: colors.ink }]}>
-                    {fmt.label}
-                  </Text>
-                  <Text style={[styles.formatMeta, { color: colors.muted }]}>
-                    {fmt.extension.toUpperCase()}
-                    {fmt.resolution ? ` • ${fmt.resolution}` : ''}
-                    {fmt.size && fmt.size !== '0 KB' ? ` • ${fmt.size}` : ''}
-                  </Text>
-                </View>
-
-                <View style={styles.formatActions}>
-                  <Pressable
-                    onPress={() => handleDownloadFormat(fmt, true)}
-                    disabled={shareState.status === 'downloading'}
-                    accessibilityLabel={t.preview.share}
-                    style={({ pressed }) => [
-                      styles.iconActionBtn,
-                      {
-                        backgroundColor: colors.surfaceElevated,
-                        borderColor: colors.hairline,
-                        opacity: pressed ? 0.7 : 1,
-                      },
+                  <View
+                    style={[
+                      styles.formatTop,
+                      { flexDirection: isRTL ? 'row-reverse' : 'row' },
                     ]}
                   >
-                    {shareState.status === 'downloading' ? (
-                      <ActivityIndicator size="small" color={colors.ink} />
-                    ) : (
-                      <Share2 size={14} color={colors.ink} />
-                    )}
-                  </Pressable>
-
-                  <Pressable
-                    onPress={() => handleDownloadFormat(fmt, false)}
-                    disabled={isBusy}
-                    style={({ pressed }) => [
-                      styles.saveBtn,
-                      {
-                        backgroundColor: isSaved ? colors.successBg : colors.btnPrimaryBg,
-                        borderColor: isSaved ? colors.success : colors.btnPrimaryBg,
-                        opacity: pressed ? 0.85 : 1,
-                      },
-                    ]}
-                  >
-                    {isBusy ? (
-                      <ActivityIndicator size="small" color={colors.btnPrimaryFg} />
-                    ) : isSaved ? (
-                      <Check size={14} color={colors.success} strokeWidth={2.5} />
-                    ) : (
-                      <Download size={14} color={colors.btnPrimaryFg} />
-                    )}
-                    <Text
-                      style={[
-                        styles.saveBtnText,
-                        { color: isSaved ? colors.success : colors.btnPrimaryFg },
-                      ]}
-                    >
-                      {state.status === 'saving'
-                        ? t.preview.savingToGallery
-                        : isBusy
-                          ? t.preview.downloading(pct)
-                          : isSaved
-                            ? t.preview.saved
-                            : fmt.type === 'audio'
-                              ? t.preview.saveAudio
-                              : t.preview.saveToGallery}
-                    </Text>
-                  </Pressable>
-                </View>
-              </View>
-
-              {isBusy && (
-                <View style={styles.progressWrap}>
-                  <View style={[styles.progressTrack, { backgroundColor: colors.surfaceElevated }]}>
                     <View
                       style={[
-                        styles.progressFill,
+                        styles.formatIconBox,
                         {
-                          width: `${Math.max(6, pct)}%`,
-                          backgroundColor: colors.ink,
+                          backgroundColor: colors.surfaceElevated,
+                          borderColor: colors.hairline,
                         },
                       ]}
-                    />
+                    >
+                      {renderFormatIcon(fmt.type)}
+                    </View>
+
+                    <View
+                      style={[
+                        styles.formatInfo,
+                        { alignItems: isRTL ? 'flex-end' : 'flex-start' },
+                      ]}
+                    >
+                      <Text numberOfLines={1} style={[styles.formatLabel, { color: colors.ink }]}>
+                        {fmt.label}
+                      </Text>
+                      <Text style={[styles.formatMeta, { color: colors.muted }]}>
+                        {fmt.extension.toUpperCase()}
+                        {fmt.resolution ? ` • ${fmt.resolution}` : ''}
+                        {fmt.size && fmt.size !== '0 KB' ? ` • ${fmt.size}` : ''}
+                      </Text>
+                    </View>
+
+                    <View style={styles.formatActions}>
+                      <Pressable
+                        onPress={() => handleDownloadFormat(fmt, true)}
+                        disabled={shareState.status === 'downloading'}
+                        accessibilityLabel={t.preview.share}
+                        style={({ pressed }) => [
+                          styles.iconActionBtn,
+                          {
+                            backgroundColor: colors.surfaceElevated,
+                            borderColor: colors.hairline,
+                            opacity: pressed ? 0.7 : 1,
+                          },
+                        ]}
+                      >
+                        {shareState.status === 'downloading' ? (
+                          <ActivityIndicator size="small" color={colors.ink} />
+                        ) : (
+                          <Share2 size={14} color={colors.ink} />
+                        )}
+                      </Pressable>
+
+                      <Pressable
+                        onPress={() => handleDownloadFormat(fmt, false)}
+                        disabled={isBusy}
+                        style={({ pressed }) => [
+                          styles.saveBtn,
+                          {
+                            backgroundColor: isSaved ? colors.successBg : colors.btnPrimaryBg,
+                            borderColor: isSaved ? colors.success : colors.btnPrimaryBg,
+                            opacity: pressed ? 0.85 : 1,
+                          },
+                        ]}
+                      >
+                        {isBusy ? (
+                          <ActivityIndicator size="small" color={colors.btnPrimaryFg} />
+                        ) : isSaved ? (
+                          <Check size={14} color={colors.success} strokeWidth={2.5} />
+                        ) : (
+                          <Download size={14} color={colors.btnPrimaryFg} />
+                        )}
+                        <Text
+                          style={[
+                            styles.saveBtnText,
+                            { color: isSaved ? colors.success : colors.btnPrimaryFg },
+                          ]}
+                        >
+                          {state.status === 'saving'
+                            ? t.preview.savingToGallery
+                            : isBusy
+                              ? t.preview.downloading(pct)
+                              : isSaved
+                                ? t.preview.saved
+                                : fmt.type === 'audio'
+                                  ? t.preview.saveAudio
+                                  : t.preview.saveToGallery}
+                        </Text>
+                      </Pressable>
+                    </View>
                   </View>
-                  {state.bytesWritten ? (
-                    <Text style={[styles.bytesText, { color: colors.muted }]}>
-                      {formatBytesCompact(state.bytesWritten)}
-                      {state.totalBytes ? ` / ${formatBytesCompact(state.totalBytes)}` : ''}
-                    </Text>
-                  ) : null}
+
+                  {isBusy && (
+                    <View style={styles.progressWrap}>
+                      <View
+                        style={[styles.progressTrack, { backgroundColor: colors.surfaceElevated }]}
+                      >
+                        <View
+                          style={[
+                            styles.progressFill,
+                            {
+                              width: `${Math.max(6, pct)}%`,
+                              backgroundColor: colors.ink,
+                            },
+                          ]}
+                        />
+                      </View>
+                      {state.bytesWritten ? (
+                        <Text style={[styles.bytesText, { color: colors.muted }]}>
+                          {formatBytesCompact(state.bytesWritten)}
+                          {state.totalBytes ? ` / ${formatBytesCompact(state.totalBytes)}` : ''}
+                        </Text>
+                      ) : null}
+                    </View>
+                  )}
                 </View>
-              )}
+              );
+            })}
+          </View>
+        </>
+      )}
+
+      {/* Multi-Photo Grid Picker Modal */}
+      <Modal
+        visible={isPickerOpen}
+        animationType="slide"
+        onRequestClose={() => setIsPickerOpen(false)}
+      >
+        <SafeAreaView
+          edges={['top', 'bottom']}
+          style={[styles.modalSafe, { backgroundColor: colors.canvas }]}
+        >
+          {/* Modal Header */}
+          <View
+            style={[
+              styles.modalHeader,
+              {
+                borderBottomColor: colors.hairline,
+                flexDirection: isRTL ? 'row-reverse' : 'row',
+              },
+            ]}
+          >
+            <Text style={[styles.modalTitle, { color: colors.ink }]}>
+              {t.preview.selectPhotosTitle}
+            </Text>
+            <Pressable
+              onPress={() => setIsPickerOpen(false)}
+              style={[
+                styles.modalCloseBtn,
+                { backgroundColor: colors.surfaceElevated, borderColor: colors.hairline },
+              ]}
+            >
+              <X size={18} color={colors.ink} />
+            </Pressable>
+          </View>
+
+          {/* Select All / Clear Toolbar */}
+          <View
+            style={[
+              styles.modalToolbar,
+              {
+                borderBottomColor: colors.hairline,
+                flexDirection: isRTL ? 'row-reverse' : 'row',
+              },
+            ]}
+          >
+            <Text style={[styles.modalCount, { color: colors.muted }]}>
+              [{selectedIndices.size} / {collectionItems.length}]
+            </Text>
+            <View style={styles.modalToolbarBtns}>
+              <Pressable
+                onPress={() => {
+                  triggerHaptic('light');
+                  setSelectedIndices(new Set(collectionItems.map((_, i) => i)));
+                }}
+                style={[
+                  styles.toolbarPill,
+                  { backgroundColor: colors.surfaceCard, borderColor: colors.hairline },
+                ]}
+              >
+                <Text style={[styles.toolbarPillText, { color: colors.ink }]}>
+                  {t.preview.selectAll}
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  triggerHaptic('light');
+                  setSelectedIndices(new Set());
+                }}
+                style={[
+                  styles.toolbarPill,
+                  { backgroundColor: colors.surfaceCard, borderColor: colors.hairline },
+                ]}
+              >
+                <Text style={[styles.toolbarPillText, { color: colors.muted }]}>
+                  {t.preview.deselectAll}
+                </Text>
+              </Pressable>
             </View>
-          );
-        })}
-      </View>
+          </View>
+
+          {/* 3-Column Photo Grid */}
+          <FlatList
+            data={collectionItems}
+            keyExtractor={(item) => item.id}
+            numColumns={3}
+            contentContainerStyle={styles.gridContent}
+            columnWrapperStyle={{ gap: GRID_GAP }}
+            ItemSeparatorComponent={() => <View style={{ height: GRID_GAP }} />}
+            renderItem={({ item, index }) => {
+              const selected = selectedIndices.has(index);
+              return (
+                <Pressable
+                  onPress={() => toggleSelectIndex(index)}
+                  style={[
+                    styles.gridCell,
+                    {
+                      borderColor: selected ? colors.ink : colors.hairline,
+                      borderWidth: selected ? 2 : 1,
+                    },
+                  ]}
+                >
+                  <Image
+                    source={{ uri: item.thumbnail || item.url }}
+                    style={[styles.gridImg, { opacity: selected ? 1 : 0.45 }]}
+                    contentFit="cover"
+                  />
+                  <View
+                    style={[
+                      styles.gridIndexBadge,
+                      { backgroundColor: colors.overlayDark },
+                    ]}
+                  >
+                    <Text style={styles.gridIndexText}>{index + 1}</Text>
+                  </View>
+                  <View
+                    style={[
+                      styles.gridCheck,
+                      selected
+                        ? { backgroundColor: colors.ink, borderColor: colors.ink }
+                        : { backgroundColor: 'rgba(0,0,0,0.45)', borderColor: '#ffffff' },
+                    ]}
+                  >
+                    {selected && <Check size={12} color={colors.canvas} strokeWidth={3} />}
+                  </View>
+                </Pressable>
+              );
+            }}
+          />
+
+          {/* Sticky Bottom Confirm Save Button */}
+          <View
+            style={[
+              styles.modalFooter,
+              { backgroundColor: colors.canvas, borderTopColor: colors.hairline },
+            ]}
+          >
+            <Pressable
+              disabled={selectedIndices.size === 0}
+              onPress={() => {
+                const chosen = collectionItems.filter((_, i) => selectedIndices.has(i));
+                handleSaveBatch(chosen);
+              }}
+              style={({ pressed }) => [
+                styles.batchCard,
+                {
+                  backgroundColor: colors.btnPrimaryBg,
+                  opacity: selectedIndices.size === 0 ? 0.4 : pressed ? 0.85 : 1,
+                },
+              ]}
+            >
+              <View style={styles.batchRow}>
+                <Download size={16} color={colors.btnPrimaryFg} />
+                <Text style={[styles.batchText, { color: colors.btnPrimaryFg }]}>
+                  {t.preview.saveSelected(selectedIndices.size)}
+                </Text>
+              </View>
+            </Pressable>
+          </View>
+        </SafeAreaView>
+      </Modal>
     </View>
   );
 });
@@ -800,6 +1125,30 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 19,
   },
+  collectionBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+    gap: 10,
+  },
+  collectionSecondaryRow: {
+    gap: 10,
+  },
+  collectionSubBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingVertical: 11,
+    paddingHorizontal: 10,
+    borderRadius: 9,
+    borderWidth: 1,
+  },
+  collectionSubText: {
+    fontFamily: FONTS.monoBold,
+    fontSize: 11,
+  },
   batchCard: {
     borderRadius: 10,
     paddingVertical: 13,
@@ -899,5 +1248,99 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.mono,
     fontSize: 10,
     textAlign: 'right',
+  },
+  modalSafe: {
+    flex: 1,
+  },
+  modalHeader: {
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderStyle: 'dashed',
+  },
+  modalTitle: {
+    fontFamily: FONTS.display,
+    fontSize: 22,
+  },
+  modalCloseBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 9,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalToolbar: {
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderStyle: 'dashed',
+  },
+  modalCount: {
+    fontFamily: FONTS.monoBold,
+    fontSize: 12,
+  },
+  modalToolbarBtns: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  toolbarPill: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 7,
+    borderWidth: 1,
+  },
+  toolbarPillText: {
+    fontFamily: FONTS.mono,
+    fontSize: 11,
+  },
+  gridContent: {
+    padding: 18,
+    paddingBottom: 28,
+  },
+  gridCell: {
+    width: GRID_THUMB_SIZE,
+    height: GRID_THUMB_SIZE,
+    borderRadius: 10,
+    overflow: 'hidden',
+    position: 'relative',
+    backgroundColor: '#0b0b0b',
+  },
+  gridImg: {
+    width: '100%',
+    height: '100%',
+  },
+  gridIndexBadge: {
+    position: 'absolute',
+    bottom: 6,
+    left: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  gridIndexText: {
+    fontFamily: FONTS.monoBold,
+    fontSize: 10,
+    color: '#ffffff',
+  },
+  gridCheck: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalFooter: {
+    padding: 16,
+    borderTopWidth: 1,
+    borderStyle: 'dashed',
   },
 });
