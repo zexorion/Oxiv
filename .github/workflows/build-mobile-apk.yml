@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release version tag (e.g. v1.0.1-mobile). Publishes a GitHub Release with the APK attached.'
+        description: 'Release version tag (e.g. v1.0.3-mobile). Publishes a GitHub Release with the APK attached.'
         required: true
-        default: 'v1.0.1-mobile'
+        default: 'v1.0.3-mobile'
 
 jobs:
   build-android-apk:
@@ -96,11 +96,10 @@ jobs:
 
             Lightweight, installable `arm64-v8a` Android APK for **Oxiv** (Monochrome Gridlines Edition).
 
-            ### What's New
-            - **Fixed Gallery Saving** — migrated to Expo SDK 58 MediaLibrary API (`Asset.create` / `Album.create`) + direct CDN downloads with automatic proxy fallback
-            - **~3.5x Smaller APK** — optimized `arm64-v8a` release build with R8 minification & resource shrinking
-            - **60fps Smoothness** — lazy video player (thumbnail + tap-to-play) and lightweight Oxi animations
-            - **Touch-Reactive Oxi & Animated Splash** — Oxi looks toward where you tap/drag, stays full-size after extraction, and scans left-right during loading/splash just like `oxivdl.vercel.app`
-            - **Fixed Cold-Start Share → Oxiv** — reliably catches links shared from TikTok, Instagram, Facebook, Pinterest, and X
-            - **Refined Adaptive Icon** — balanced optical padding to blend seamlessly on One UI & Android launchers
+            ### Highlights
+            - **All 5 Platforms Verified** — TikTok, Instagram, Facebook, Pinterest, and X with normalized lowercase file extensions for Android `MediaStore` compatibility
+            - **Reliable One-Tap Re-extract** — fixed Recents stack navigation & nested touch handling so `Re-extract` triggers consistently every time
+            - **Monochrome Platform Status Badges** — pure Monochrome Gridlines `LIVE` (white dot) & dimmed `BROKEN` states wired to live `/api/extract` telemetry
+            - **Compact Multi-Photo Picker & Direct Gallery Save** — save all, save current slide (`Save Current (#N)`), or select specific photos in a 3-column grid
+            - **Native Share → Oxiv, Touch-Reactive Oxi & Animated Splash** — slim `arm64-v8a` R8-minified APK (~20–26 MB)
           files: mobile/${{ steps.version.outputs.apk_name }}

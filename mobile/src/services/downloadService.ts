@@ -40,6 +40,18 @@ function getPlatformHeaders(targetUrl: string): Record<string, string> {
   return headers;
 }
 
+function normalizeExtension(rawExt: string | undefined, fallback: string): string {
+  const cleaned = (rawExt || fallback)
+    .trim()
+    .replace(/^\./, '')
+    .toLowerCase();
+  if (!cleaned || cleaned.length > 6 || !/^[a-z0-9]+$/.test(cleaned)) {
+    return fallback;
+  }
+  if (cleaned === 'jpeg') return 'jpg';
+  return cleaned;
+}
+
 function sanitizeFilename(raw: string): string {
   return raw
     .replace(/[/\\?%*:|"<>#\s]+/g, '_')
@@ -171,7 +183,9 @@ export async function downloadAndSaveFormat(params: {
     }
   }
 
-  const ext = (format.extension || 'mp4').replace(/^\./, '');
+  const defaultExt =
+    format.type === 'audio' ? 'mp3' : format.type === 'image' ? 'jpg' : 'mp4';
+  const ext = normalizeExtension(format.extension, defaultExt);
   const safeBase = sanitizeFilename(title || 'oxiv_media') || 'oxiv_media';
   const filename = `${safeBase}_${Date.now()}.${ext}`;
   const destFile = new File(getCacheDownloadDir(), filename);
@@ -227,7 +241,10 @@ export async function downloadCollectionToGallery(params: {
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    const ext = (item.extension || (item.type === 'video' ? 'mp4' : 'jpg')).replace(/^\./, '');
+    const ext = normalizeExtension(
+      item.extension,
+      item.type === 'video' ? 'mp4' : 'jpg'
+    );
     const filename = `${safeBase}_${i + 1}_${Date.now()}.${ext}`;
     const destFile = new File(dir, filename);
 

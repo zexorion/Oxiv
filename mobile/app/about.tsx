@@ -10,6 +10,7 @@ import { FONTS } from '@/theme/tokens';
 import { Navbar } from '@/components/Navbar';
 import { PlatformIcon } from '@/components/PlatformIcon';
 import { PLATFORM_REGISTRY } from '@/lib/platformRegistry';
+import { normalizeBaseUrl } from '@/api/oxivClient';
 import { Platform } from '@/types';
 
 type AboutTab = 'philosophy' | 'platforms' | 'faq';
@@ -17,7 +18,7 @@ type AboutTab = 'philosophy' | 'platforms' | 'faq';
 export default function AboutScreen() {
   const { colors } = useTheme();
   const { t, isRTL } = useI18n();
-  const { triggerHaptic } = useAppState();
+  const { settings, triggerHaptic } = useAppState();
   const params = useLocalSearchParams<{ tab?: string }>();
 
   const initialTab: AboutTab =
@@ -25,12 +26,27 @@ export default function AboutScreen() {
 
   const [activeTab, setActiveTab] = useState<AboutTab>(initialTab);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const [serverLiveIds, setServerLiveIds] = useState<Set<string> | null>(null);
 
   useEffect(() => {
     if (params.tab === 'philosophy' || params.tab === 'platforms' || params.tab === 'faq') {
       setActiveTab(params.tab);
     }
   }, [params.tab]);
+
+  // Query live engine status when viewing Platforms tab so broken/offline extractors reflect accurately
+  useEffect(() => {
+    if (activeTab !== 'platforms') return;
+    const base = normalizeBaseUrl(settings.apiBaseUrl);
+    fetch(`${base}/api/extract`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { supportedLive?: string[] } | null) => {
+        if (data && Array.isArray(data.supportedLive)) {
+          setServerLiveIds(new Set(data.supportedLive));
+        }
+      })
+      .catch(() => {});
+  }, [activeTab, settings.apiBaseUrl]);
 
   const livePlatforms = PLATFORM_REGISTRY.filter((p) => p.status === 'live');
 
@@ -179,65 +195,98 @@ export default function AboutScreen() {
             </Text>
 
             <View style={styles.cardsStack}>
-              {livePlatforms.map((plat) => (
-                <View
-                  key={plat.id}
-                  style={[
-                    styles.card,
-                    { backgroundColor: colors.surfaceCard, borderColor: colors.hairline },
-                  ]}
-                >
+              {livePlatforms.map((plat) => {
+                const isLive = serverLiveIds ? serverLiveIds.has(plat.id) : plat.status === 'live';
+                return (
                   <View
+                    key={plat.id}
                     style={[
-                      styles.platHeader,
-                      { flexDirection: isRTL ? 'row-reverse' : 'row' },
+                      styles.card,
+                      {
+                        backgroundColor: colors.surfaceCard,
+                        borderColor: colors.hairline,
+                        opacity: isLive ? 1 : 0.65,
+                      },
                     ]}
                   >
                     <View
                       style={[
-                        styles.platTitleWrap,
+                        styles.platHeader,
                         { flexDirection: isRTL ? 'row-reverse' : 'row' },
                       ]}
                     >
-                      <PlatformIcon
-                        platform={plat.id as Platform}
-                        size={16}
-                        color={colors.ink}
-                      />
-                      <Text style={[styles.cardTitle, { color: colors.ink }]}>
-                        {plat.name}
+                      <View
+                        style={[
+                          styles.platTitleWrap,
+                          { flexDirection: isRTL ? 'row-reverse' : 'row' },
+                        ]}
+                      >
+                        <PlatformIcon
+                          platform={plat.id as Platform}
+                          size={16}
+                          color={isLive ? colors.ink : colors.muted}
+                        />
+                        <Text
+                          style={[
+                            styles.cardTitle,
+                            { color: isLive ? colors.ink : colors.muted },
+                          ]}
+                        >
+                          {plat.name}
+                        </Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.livePill,
+                          {
+                            backgroundColor: isLive ? colors.surfaceElevated : colors.canvas,
+                            borderColor: isLive ? colors.hairlineStrong : colors.hairline,
+                          },
+                        ]}
+                      >
+                        <View
+                          style={[
+                            styles.liveDot,
+                            {
+                              backgroundColor: isLive ? colors.ink : colors.muted,
+                              opacity: isLive ? 1 : 0.35,
+                            },
+                          ]}
+                        />
+                        <Text
+                          style={[
+                            styles.livePillText,
+                            {
+                              color: isLive ? colors.ink : colors.muted,
+                              opacity: isLive ? 1 : 0.7,
+                            },
+                          ]}
+                        >
+                          {isLive ? 'LIVE' : 'BROKEN'}
+                        </Text>
+                      </View>
+                    </View>
+                    {plat.formats ? (
+                      <Text
+                        style={[
+                          styles.cardDesc,
+                          { color: colors.body, textAlign: isRTL ? 'right' : 'left' },
+                        ]}
+                      >
+                        {plat.formats}
                       </Text>
-                    </View>
-                    <View
-                      style={[
-                        styles.livePill,
-                        { backgroundColor: colors.surfaceElevated, borderColor: colors.hairline },
-                      ]}
-                    >
-                      <View style={[styles.liveDot, { backgroundColor: colors.success }]} />
-                      <Text style={[styles.livePillText, { color: colors.muted }]}>LIVE</Text>
-                    </View>
-                  </View>
-                  {plat.formats ? (
+                    ) : null}
                     <Text
                       style={[
-                        styles.cardDesc,
-                        { color: colors.body, textAlign: isRTL ? 'right' : 'left' },
+                        styles.domainsText,
+                        { color: colors.muted, textAlign: isRTL ? 'right' : 'left' },
                       ]}
                     >
-                      {plat.formats}
+                      {plat.domains.slice(0, 4).join(' • ')}
                     </Text>
-                  ) : null}
-                  <Text
-                    style={[
-                      styles.domainsText,
-                      { color: colors.muted, textAlign: isRTL ? 'right' : 'left' },
-                    ]}
-                  >
-                    {plat.domains.slice(0, 4).join(' • ')}
-                  </Text>
-                </View>
-              ))}
+                  </View>
+                );
+              })}
             </View>
           </View>
         )}

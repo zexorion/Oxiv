@@ -24,9 +24,9 @@ interface AppStateContextValue {
   addRecent: (item: Omit<RecentExtraction, 'id' | 'timestamp'>) => void;
   removeRecent: (id: string) => void;
   clearRecents: () => void;
-  pendingUrl: string | null;
+  pendingRequest: { url: string; id: number } | null;
   queueExternalUrl: (url: string) => void;
-  consumePendingUrl: () => void;
+  consumePendingUrl: (id: number) => void;
   triggerHaptic: (type?: 'light' | 'medium' | 'success' | 'error') => void;
 }
 
@@ -35,7 +35,7 @@ const AppStateContext = createContext<AppStateContextValue | null>(null);
 export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [recents, setRecents] = useState<RecentExtraction[]>([]);
-  const [pendingUrl, setPendingUrl] = useState<string | null>(null);
+  const [pendingRequest, setPendingRequest] = useState<{ url: string; id: number } | null>(null);
 
   useEffect(() => {
     Promise.all([AsyncStorage.getItem(SETTINGS_KEY), AsyncStorage.getItem(RECENTS_KEY)])
@@ -102,11 +102,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const queueExternalUrl = useCallback((url: string) => {
-    setPendingUrl(url);
+    setPendingRequest({ url, id: Date.now() + Math.random() });
   }, []);
 
-  const consumePendingUrl = useCallback(() => {
-    setPendingUrl(null);
+  const consumePendingUrl = useCallback((id: number) => {
+    setPendingRequest((prev) => (prev && prev.id === id ? null : prev));
   }, []);
 
   const triggerHaptic = useCallback(
@@ -136,7 +136,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       addRecent,
       removeRecent,
       clearRecents,
-      pendingUrl,
+      pendingRequest,
       queueExternalUrl,
       consumePendingUrl,
       triggerHaptic,
@@ -149,7 +149,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       addRecent,
       removeRecent,
       clearRecents,
-      pendingUrl,
+      pendingRequest,
       queueExternalUrl,
       consumePendingUrl,
       triggerHaptic,

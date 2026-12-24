@@ -14,7 +14,7 @@ import {
   GestureResponderEvent,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, usePathname } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import {
   Clipboard as ClipboardIcon,
@@ -53,11 +53,13 @@ export default function DownloaderScreen() {
   const { colors } = useTheme();
   const { t, isRTL } = useI18n();
   const router = useRouter();
+  const pathname = usePathname();
+  const isHomeFocused = pathname === '/' || pathname === '/index';
   const {
     settings,
     recents,
     addRecent,
-    pendingUrl,
+    pendingRequest,
     consumePendingUrl,
     triggerHaptic,
   } = useAppState();
@@ -77,6 +79,7 @@ export default function DownloaderScreen() {
   } | null>(null);
   const lastDismissedClipboard = useRef<string | null>(null);
   const lastTouchEmitRef = useRef<number>(0);
+  const activeExtractSeqRef = useRef<number>(0);
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   const activePlatform: Platform = detectPlatform(inputUrl);
@@ -102,6 +105,7 @@ export default function DownloaderScreen() {
         return;
       }
 
+      const seq = ++activeExtractSeqRef.current;
       Keyboard.dismiss();
       setInlineNotice(null);
       setInputUrl(cleaned);
@@ -141,6 +145,9 @@ export default function DownloaderScreen() {
         cleaned,
         settings.apiBaseUrl
       );
+
+      // Ignore stale responses if a newer extraction was started
+      if (seq !== activeExtractSeqRef.current) return;
 
       if (response.success) {
         const media = response.data;
@@ -210,14 +217,14 @@ export default function DownloaderScreen() {
     [inputUrl, settings.apiBaseUrl, t, addRecent, triggerHaptic]
   );
 
-  // Consume external URLs from Recents or Native Share Sheet / Deep Links
+  // Consume external URLs from Recents or Native Share Sheet / Deep Links only when home is active
   useEffect(() => {
-    if (pendingUrl) {
-      const target = pendingUrl;
-      consumePendingUrl();
-      handleExtract(target);
+    if (isHomeFocused && pendingRequest) {
+      const { url, id } = pendingRequest;
+      consumePendingUrl(id);
+      handleExtract(url);
     }
-  }, [pendingUrl, consumePendingUrl, handleExtract]);
+  }, [isHomeFocused, pendingRequest, consumePendingUrl, handleExtract]);
 
   // Smart Clipboard watcher on mount and foreground
   const checkClipboard = useCallback(async () => {

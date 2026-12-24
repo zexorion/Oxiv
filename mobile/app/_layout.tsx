@@ -75,7 +75,11 @@ function RootNavigator({ fontsLoaded }: { fontsLoaded: boolean }) {
       queueExternalUrl(extracted);
       setShowAnimatedSplash(false);
       if (pathname !== '/' && pathname !== '/index') {
-        router.replace('/');
+        if (router.canDismiss()) {
+          router.dismissAll();
+        } else {
+          router.replace('/');
+        }
       }
       // Reset after navigation & state commit so Cold Start never drops the URL
       setTimeout(() => {
@@ -98,7 +102,11 @@ function RootNavigator({ fontsLoaded }: { fontsLoaded: boolean }) {
           queueExternalUrl(extracted);
           setShowAnimatedSplash(false);
           if (pathname !== '/' && pathname !== '/index') {
-            router.replace('/');
+            if (router.canDismiss()) {
+              router.dismissAll();
+            } else {
+              router.replace('/');
+            }
           }
         }
       })
@@ -109,7 +117,11 @@ function RootNavigator({ fontsLoaded }: { fontsLoaded: boolean }) {
       if (extracted) {
         queueExternalUrl(extracted);
         if (pathname !== '/' && pathname !== '/index') {
-          router.replace('/');
+          if (router.canDismiss()) {
+            router.dismissAll();
+          } else {
+            router.replace('/');
+          }
         }
       }
     });

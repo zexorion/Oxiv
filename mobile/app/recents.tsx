@@ -61,10 +61,18 @@ export default function RecentsScreen() {
     return t.recents.daysAgo(Math.floor(diffHrs / 24));
   };
 
+  const navigateHome = () => {
+    if (router.canDismiss()) {
+      router.dismissAll();
+    } else {
+      router.replace('/');
+    }
+  };
+
   const handleReExtract = (url: string) => {
     triggerHaptic('light');
     queueExternalUrl(url);
-    router.replace('/');
+    navigateHome();
   };
 
   const handleCopy = async (item: RecentExtraction) => {
@@ -257,7 +265,7 @@ export default function RecentsScreen() {
               {t.recents.emptyDesc}
             </Text>
             <Pressable
-              onPress={() => router.replace('/')}
+              onPress={navigateHome}
               style={({ pressed }) => [
                 styles.emptyBtn,
                 { backgroundColor: colors.btnPrimaryBg, opacity: pressed ? 0.85 : 1 },
@@ -275,27 +283,30 @@ export default function RecentsScreen() {
           data={filteredItems}
           keyExtractor={(item) => item.id}
           ListHeaderComponent={renderHeader}
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.listContent}
           ItemSeparatorComponent={() => <View style={{ height: 12 }} />}
           renderItem={({ item }) => {
             const isCopied = copiedId === item.id;
             return (
-              <Pressable
-                onPress={() => handleReExtract(item.url)}
-                style={({ pressed }) => [
+              <View
+                style={[
                   styles.card,
                   {
                     backgroundColor: colors.surfaceCard,
                     borderColor: colors.hairline,
-                    opacity: pressed ? 0.9 : 1,
                   },
                 ]}
               >
                 {/* Top Row: Platform Tag + Title & URL + Relative Time */}
-                <View
-                  style={[
+                <Pressable
+                  onPress={() => handleReExtract(item.url)}
+                  style={({ pressed }) => [
                     styles.cardTop,
-                    { flexDirection: isRTL ? 'row-reverse' : 'row' },
+                    {
+                      flexDirection: isRTL ? 'row-reverse' : 'row',
+                      opacity: pressed ? 0.75 : 1,
+                    },
                   ]}
                 >
                   <View
@@ -346,9 +357,9 @@ export default function RecentsScreen() {
                       </Text>
                     </View>
                   </View>
-                </View>
+                </Pressable>
 
-                {/* Bottom Action Row: Copy + Solid White Re-extract + Delete (Matches Screenshot 3) */}
+                {/* Bottom Action Row: Copy + Solid White Re-extract + Delete (no nested Pressables!) */}
                 <View
                   style={[
                     styles.cardActions,
@@ -358,6 +369,7 @@ export default function RecentsScreen() {
                   <Pressable
                     onPress={() => handleCopy(item)}
                     accessibilityLabel="Copy link"
+                    hitSlop={6}
                     style={({ pressed }) => [
                       styles.copyBtn,
                       {
@@ -376,6 +388,7 @@ export default function RecentsScreen() {
 
                   <Pressable
                     onPress={() => handleReExtract(item.url)}
+                    hitSlop={6}
                     style={({ pressed }) => [
                       styles.reExtractBtn,
                       {
@@ -402,7 +415,7 @@ export default function RecentsScreen() {
                     <Trash2 size={16} color={colors.muted} />
                   </Pressable>
                 </View>
-              </Pressable>
+              </View>
             );
           }}
         />
