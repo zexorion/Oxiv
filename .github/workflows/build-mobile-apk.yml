@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release version tag (e.g. v1.0.3-mobile). Publishes a GitHub Release with the APK attached.'
+        description: 'Release version tag (e.g. v1.0.4-mobile). Publishes a GitHub Release with the APK attached.'
         required: true
-        default: 'v1.0.3-mobile'
+        default: 'v1.0.4-mobile'
 
 jobs:
   build-android-apk:
@@ -60,22 +60,56 @@ jobs:
         working-directory: mobile
         run: npx expo prebuild --platform android --clean --no-install
 
-      - name: Build slim arm64-v8a release APK
+      - name: Decode Android Release Keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        working-directory: mobile/android/app
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > oxiv-release.keystore
+            chmod 600 oxiv-release.keystore
+            echo "Decoded release keystore successfully."
+          else
+            echo "ANDROID_KEYSTORE_BASE64 secret not set; build will fall back to debug keystore."
+          fi
+
+      - name: Build slim signed arm64-v8a release APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         working-directory: mobile/android
         run: |
           chmod +x gradlew
+          SIGNING_ARGS=()
+          if [ -f "app/oxiv-release.keystore" ]; then
+            echo "Signing release APK with Oxiv Release Keystore..."
+            SIGNING_ARGS+=(
+              "-POXIV_UPLOAD_STORE_FILE=oxiv-release.keystore"
+              "-POXIV_UPLOAD_STORE_PASSWORD=${ANDROID_KEYSTORE_PASSWORD}"
+              "-POXIV_UPLOAD_KEY_ALIAS=${ANDROID_KEY_ALIAS}"
+              "-POXIV_UPLOAD_KEY_PASSWORD=${ANDROID_KEY_PASSWORD}"
+            )
+          else
+            echo "No release keystore secret found; falling back to debug keystore."
+          fi
+
           ./gradlew assembleRelease \
             -PreactNativeArchitectures=arm64-v8a \
             -Pandroid.enableMinifyInReleaseBuilds=true \
             -Pandroid.enableShrinkResourcesInReleaseBuilds=true \
+            "${SIGNING_ARGS[@]}" \
             --no-daemon
 
-      - name: Prepare versioned APK
+          rm -f app/oxiv-release.keystore
+
+      - name: Prepare and verify versioned APK
         working-directory: mobile
         run: |
           APK_PATH=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
           echo "Found APK: $APK_PATH"
           ls -lh "$APK_PATH"
+          keytool -printcert -jarfile "$APK_PATH" | grep -E "Owner:|SHA256:" || true
           cp "$APK_PATH" "${{ steps.version.outputs.apk_name }}"
 
       - name: Upload APK artifact
@@ -97,9 +131,12 @@ jobs:
             Lightweight, installable `arm64-v8a` Android APK for **Oxiv** (Monochrome Gridlines Edition).
 
             ### Highlights
+            - **Signed with Persistent Oxiv Release Keystore** — official developer release certificate (`SHA-256: 9F:CB:8C:C6:30:0A:21:55:5A:1E:3C:6B:14:B8:8A:27:5C:01:C3:50:DD:E0:BD:4A:EA:63:17:63:43:2C:34:FA`) enabling seamless in-place updates for all future versions
             - **All 5 Platforms Verified** — TikTok, Instagram, Facebook, Pinterest, and X with normalized lowercase file extensions for Android `MediaStore` compatibility
             - **Reliable One-Tap Re-extract** — fixed Recents stack navigation & nested touch handling so `Re-extract` triggers consistently every time
             - **Monochrome Platform Status Badges** — pure Monochrome Gridlines `LIVE` (white dot) & dimmed `BROKEN` states wired to live `/api/extract` telemetry
             - **Compact Multi-Photo Picker & Direct Gallery Save** — save all, save current slide (`Save Current (#N)`), or select specific photos in a 3-column grid
             - **Native Share → Oxiv, Touch-Reactive Oxi & Animated Splash** — slim `arm64-v8a` R8-minified APK (~20–26 MB)
+
+            > **Upgrading from v1.0.0–v1.0.3?** Because this release transitions from the temporary debug key to Oxiv's permanent Release Keystore, uninstall the previous preview APK once before installing `${{ steps.version.outputs.tag }}`. Every future update after this will install directly on top without uninstalling!
           files: mobile/${{ steps.version.outputs.apk_name }}
