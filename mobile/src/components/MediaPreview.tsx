@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import {
   View,
   Text,
@@ -22,6 +22,7 @@ import {
   RotateCcw,
   Eye,
   Heart,
+  Play,
 } from 'lucide-react-native';
 import { DownloadState, MediaFormat, MediaItem, MediaResult } from '@/types';
 import { useTheme } from '@/theme/ThemeContext';
@@ -42,11 +43,15 @@ interface MediaPreviewProps {
 }
 
 const SCREEN_WIDTH = Dimensions.get('window').width;
-const PREVIEW_WIDTH = SCREEN_WIDTH - 32;
+const PREVIEW_WIDTH = SCREEN_WIDTH - 36;
 
-function InlineVideoPlayer({ uri }: { uri: string }) {
+/**
+ * Only mounts the native VideoView once the user taps Play — keeps scrolling at 60fps.
+ */
+function ActiveVideoPlayer({ uri }: { uri: string }) {
   const player = useVideoPlayer(uri, (p) => {
     p.loop = true;
+    p.play();
   });
 
   return (
@@ -59,19 +64,29 @@ function InlineVideoPlayer({ uri }: { uri: string }) {
   );
 }
 
-export function MediaPreview({ media, onNewExtract }: MediaPreviewProps) {
+export const MediaPreview = React.memo(function MediaPreview({
+  media,
+  onNewExtract,
+}: MediaPreviewProps) {
   const { colors } = useTheme();
   const { t, isRTL } = useI18n();
   const { settings, triggerHaptic } = useAppState();
 
   const [activeSlide, setActiveSlide] = useState(0);
+  const [isPlayingVideo, setIsPlayingVideo] = useState(false);
   const [downloadStates, setDownloadStates] = useState<Record<string, DownloadState>>({});
   const [batchState, setBatchState] = useState<DownloadState>({ status: 'idle', progress: 0 });
+
+  useEffect(() => {
+    setIsPlayingVideo(false);
+    setActiveSlide(0);
+    setDownloadStates({});
+    setBatchState({ status: 'idle', progress: 0 });
+  }, [media.id]);
 
   const collectionItems: MediaItem[] = useMemo(() => media.items ?? [], [media.items]);
   const isCarousel = collectionItems.length > 1;
 
-  // Pick a playable video format if this isn't a multi-item carousel
   const primaryVideoUrl = useMemo(() => {
     if (isCarousel) return null;
     const vid = media.formats.find(
@@ -80,7 +95,6 @@ export function MediaPreview({ media, onNewExtract }: MediaPreviewProps) {
     return vid?.downloadUrl ?? null;
   }, [media.formats, isCarousel]);
 
-  // Filter out web-only virtual ZIP archive rows (mobile uses native Save All to Gallery)
   const downloadableFormats = useMemo(
     () =>
       media.formats.filter(
@@ -134,13 +148,16 @@ export function MediaPreview({ media, onNewExtract }: MediaPreviewProps) {
       }));
     } catch (err: unknown) {
       triggerHaptic('error');
-      const isPerm = err instanceof Error && err.message === 'PERMISSION_DENIED';
-      const msg = isPerm ? t.preview.permissionDenied : t.preview.downloadFailed;
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const isPerm = rawMsg === 'PERMISSION_DENIED';
+      const displayMsg = isPerm
+        ? t.preview.permissionDenied
+        : `${t.preview.downloadFailed}\n\n${rawMsg}`;
       setDownloadStates((prev) => ({
         ...prev,
-        [key]: { status: 'error', progress: 0, error: msg },
+        [key]: { status: 'error', progress: 0, error: displayMsg },
       }));
-      Alert.alert(t.diagnostic.failedTitle, msg);
+      Alert.alert(t.preview.downloadFailed, displayMsg);
     }
   };
 
@@ -181,10 +198,13 @@ export function MediaPreview({ media, onNewExtract }: MediaPreviewProps) {
       });
     } catch (err: unknown) {
       triggerHaptic('error');
-      const isPerm = err instanceof Error && err.message === 'PERMISSION_DENIED';
-      const msg = isPerm ? t.preview.permissionDenied : t.preview.downloadFailed;
-      setBatchState({ status: 'error', progress: 0, error: msg });
-      Alert.alert(t.diagnostic.failedTitle, msg);
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const isPerm = rawMsg === 'PERMISSION_DENIED';
+      const displayMsg = isPerm
+        ? t.preview.permissionDenied
+        : `${t.preview.downloadFailed}\n\n${rawMsg}`;
+      setBatchState({ status: 'error', progress: 0, error: displayMsg });
+      Alert.alert(t.preview.downloadFailed, displayMsg);
     }
   };
 
@@ -265,7 +285,7 @@ export function MediaPreview({ media, onNewExtract }: MediaPreviewProps) {
                     source={{ uri: item.thumbnail || item.url }}
                     style={styles.carouselImage}
                     contentFit="contain"
-                    transition={200}
+                    transition={180}
                   />
                 </View>
               )}
@@ -287,7 +307,29 @@ export function MediaPreview({ media, onNewExtract }: MediaPreviewProps) {
           </View>
         ) : primaryVideoUrl ? (
           <View style={styles.videoContainer}>
-            <InlineVideoPlayer uri={primaryVideoUrl} />
+            {isPlayingVideo ? (
+              <ActiveVideoPlayer uri={primaryVideoUrl} />
+            ) : (
+              <Pressable
+                onPress={() => {
+                  triggerHaptic('light');
+                  setIsPlayingVideo(true);
+                }}
+                style={styles.videoPosterWrap}
+              >
+                <Image
+                  source={{ uri: media.thumbnail }}
+                  style={styles.singleImage}
+                  contentFit="contain"
+                  transition={180}
+                />
+                <View style={styles.playOverlay}>
+                  <View style={styles.playButton}>
+                    <Play size={22} color="#141414" fill="#141414" />
+                  </View>
+                </View>
+              </Pressable>
+            )}
             {media.duration ? (
               <View
                 style={[
@@ -308,7 +350,7 @@ export function MediaPreview({ media, onNewExtract }: MediaPreviewProps) {
               source={{ uri: media.thumbnail || downloadableFormats[0]?.downloadUrl }}
               style={styles.singleImage}
               contentFit="contain"
-              transition={200}
+              transition={180}
             />
           </View>
         )}
@@ -410,7 +452,10 @@ export function MediaPreview({ media, onNewExtract }: MediaPreviewProps) {
             )}
             <Text style={[styles.batchText, { color: colors.btnPrimaryFg }]}>
               {batchState.status === 'downloading'
-                ? t.preview.savingBatch(batchState.batchCurrent ?? 1, batchState.batchTotal ?? collectionItems.length)
+                ? t.preview.savingBatch(
+                    batchState.batchCurrent ?? 1,
+                    batchState.batchTotal ?? collectionItems.length
+                  )
                 : batchState.status === 'saved'
                   ? t.preview.savedBatch(batchState.batchCurrent ?? collectionItems.length)
                   : t.preview.saveAllGallery(collectionItems.length)}
@@ -581,11 +626,11 @@ export function MediaPreview({ media, onNewExtract }: MediaPreviewProps) {
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {
-    marginTop: 18,
+    marginTop: 22,
     gap: 12,
   },
   topRow: {
@@ -634,6 +679,30 @@ const styles = StyleSheet.create({
     height: 300,
     backgroundColor: '#000000',
     position: 'relative',
+  },
+  videoPosterWrap: {
+    width: '100%',
+    height: '100%',
+    position: 'relative',
+  },
+  playOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.28)',
+  },
+  playButton: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: 'rgba(237,237,237,0.92)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingLeft: 3,
   },
   videoViewport: {
     width: '100%',

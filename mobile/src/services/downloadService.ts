@@ -1,5 +1,10 @@
 import { Directory, File, Paths } from 'expo-file-system';
-import * as MediaLibrary from 'expo-media-library';
+import {
+  Album,
+  Asset,
+  getPermissionsAsync,
+  requestPermissionsAsync,
+} from 'expo-media-library';
 import * as Sharing from 'expo-sharing';
 import { buildProxyDownloadUrl } from '@/api/oxivClient';
 import { MediaFormat, MediaItem } from '@/types';
@@ -13,12 +18,34 @@ export interface SaveProgressCallback {
   }): void;
 }
 
+const BROWSER_UA =
+  'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36';
+
+function getPlatformHeaders(targetUrl: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    'User-Agent': BROWSER_UA,
+    Accept: '*/*',
+  };
+  if (targetUrl.includes('tiktok')) {
+    headers.Referer = 'https://www.tiktok.com/';
+  } else if (targetUrl.includes('pinterest') || targetUrl.includes('pinimg')) {
+    headers.Referer = 'https://www.pinterest.com/';
+  } else if (targetUrl.includes('facebook') || targetUrl.includes('fbcdn')) {
+    headers.Referer = 'https://www.facebook.com/';
+  } else if (targetUrl.includes('instagram') || targetUrl.includes('cdninstagram')) {
+    headers.Referer = 'https://www.instagram.com/';
+  } else if (targetUrl.includes('twimg') || targetUrl.includes('x.com')) {
+    headers.Referer = 'https://x.com/';
+  }
+  return headers;
+}
+
 function sanitizeFilename(raw: string): string {
   return raw
     .replace(/[/\\?%*:|"<>#\s]+/g, '_')
     .replace(/_+/g, '_')
     .replace(/^_|_$/g, '')
-    .slice(0, 64);
+    .slice(0, 56);
 }
 
 function getCacheDownloadDir(): Directory {
@@ -30,24 +57,87 @@ function getCacheDownloadDir(): Directory {
 }
 
 async function ensureGalleryPermission(): Promise<boolean> {
-  const existing = await MediaLibrary.getPermissionsAsync(true);
+  const existing = await getPermissionsAsync(false, ['photo', 'video']);
   if (existing.granted) return true;
-  const requested = await MediaLibrary.requestPermissionsAsync(true);
-  return requested.granted;
+  const requested = await requestPermissionsAsync(false, ['photo', 'video']);
+  if (requested.granted) return true;
+  // Fallback write-only check for Android versions with scoped write access
+  const writeReq = await requestPermissionsAsync(true);
+  return writeReq.granted;
 }
 
+/**
+ * Uses Expo SDK 58 MediaLibrary Next API (Asset.create / Album.get / Album.create).
+ */
 async function saveLocalFileToGallery(localUri: string, albumName: string): Promise<void> {
-  const asset = await MediaLibrary.createAssetAsync(localUri);
   try {
-    const existingAlbum = await MediaLibrary.getAlbumAsync(albumName);
+    const existingAlbum = await Album.get(albumName);
     if (existingAlbum) {
-      await MediaLibrary.addAssetsToAlbumAsync([asset], existingAlbum, false);
-    } else {
-      await MediaLibrary.createAlbumAsync(albumName, asset, false);
+      await Asset.create(localUri, existingAlbum);
+      return;
+    }
+    await Album.create(albumName, [localUri], true);
+  } catch {
+    // Fallback: save directly to default Photos/Movies gallery if custom album fails on Android Scoped Storage
+    await Asset.create(localUri);
+  }
+}
+
+/**
+ * Downloads directly from origin CDN first (fast, no Vercel 4.5 MB serverless limit),
+ * and falls back seamlessly to the Oxiv streaming proxy if the CDN blocks direct access.
+ */
+async function downloadWithFallback(params: {
+  mediaUrl: string;
+  apiBaseUrl: string;
+  filename: string;
+  destFile: File;
+  onProgress?: SaveProgressCallback;
+}): Promise<File> {
+  const { mediaUrl, apiBaseUrl, filename, destFile, onProgress } = params;
+
+  const progressHandler = ({
+    bytesWritten,
+    totalBytes,
+  }: {
+    bytesWritten: number;
+    totalBytes: number;
+  }) => {
+    const pct = totalBytes > 0 ? Math.min(0.98, bytesWritten / totalBytes) : 0;
+    onProgress?.({
+      stage: 'downloading',
+      progress: pct,
+      bytesWritten,
+      totalBytes: totalBytes > 0 ? totalBytes : undefined,
+    });
+  };
+
+  // Attempt 1: Direct CDN stream (supports files of any size at full device speed)
+  try {
+    const direct = await File.downloadFileAsync(mediaUrl, destFile, {
+      idempotent: true,
+      headers: getPlatformHeaders(mediaUrl),
+      onProgress: progressHandler,
+    });
+    if (direct.exists && direct.size > 0) {
+      return direct;
     }
   } catch {
-    // Asset is already saved in the default camera roll / gallery even if album creation fails
+    // Fall through to proxy
   }
+
+  // Attempt 2: Oxiv Streaming Proxy fallback
+  const proxyUrl = buildProxyDownloadUrl(apiBaseUrl, mediaUrl, filename);
+  const proxied = await File.downloadFileAsync(proxyUrl, destFile, {
+    idempotent: true,
+    onProgress: progressHandler,
+  });
+
+  if (!proxied.exists || proxied.size <= 0) {
+    throw new Error('Downloaded file was empty.');
+  }
+
+  return proxied;
 }
 
 export function formatBytesCompact(bytes?: number): string {
@@ -58,8 +148,8 @@ export function formatBytesCompact(bytes?: number): string {
 }
 
 /**
- * Downloads a single format via the Oxiv streaming proxy and saves it to the
- * device Gallery (video/image) or opens the native Share Sheet (audio / explicit share).
+ * Downloads a single format and saves it to the device Gallery (video/image)
+ * or opens the native Share Sheet (audio / explicit share).
  */
 export async function downloadAndSaveFormat(params: {
   format: MediaFormat;
@@ -84,30 +174,22 @@ export async function downloadAndSaveFormat(params: {
   const ext = (format.extension || 'mp4').replace(/^\./, '');
   const safeBase = sanitizeFilename(title || 'oxiv_media') || 'oxiv_media';
   const filename = `${safeBase}_${Date.now()}.${ext}`;
-  const proxyUrl = buildProxyDownloadUrl(apiBaseUrl, format.downloadUrl, filename);
-
   const destFile = new File(getCacheDownloadDir(), filename);
 
   onProgress?.({ stage: 'downloading', progress: 0 });
 
-  const downloadedFile = await File.downloadFileAsync(proxyUrl, destFile, {
-    idempotent: true,
-    onProgress: ({ bytesWritten, totalBytes }) => {
-      const pct = totalBytes > 0 ? Math.min(0.98, bytesWritten / totalBytes) : 0;
-      onProgress?.({
-        stage: 'downloading',
-        progress: pct,
-        bytesWritten,
-        totalBytes: totalBytes > 0 ? totalBytes : undefined,
-      });
-    },
+  const downloadedFile = await downloadWithFallback({
+    mediaUrl: format.downloadUrl,
+    apiBaseUrl,
+    filename,
+    destFile,
+    onProgress,
   });
 
   onProgress?.({ stage: 'saving', progress: 1 });
 
   if (shouldSaveToGallery) {
     await saveLocalFileToGallery(downloadedFile.uri, albumName);
-    // Clean up cache copy after gallery import
     try {
       downloadedFile.delete();
     } catch {}
@@ -147,16 +229,17 @@ export async function downloadCollectionToGallery(params: {
     const item = items[i];
     const ext = (item.extension || (item.type === 'video' ? 'mp4' : 'jpg')).replace(/^\./, '');
     const filename = `${safeBase}_${i + 1}_${Date.now()}.${ext}`;
-    const proxyUrl = buildProxyDownloadUrl(apiBaseUrl, item.url, filename);
     const destFile = new File(dir, filename);
 
     onItemProgress?.(i + 1, items.length, 0);
 
-    const downloaded = await File.downloadFileAsync(proxyUrl, destFile, {
-      idempotent: true,
-      onProgress: ({ bytesWritten, totalBytes }) => {
-        const pct = totalBytes > 0 ? Math.min(0.98, bytesWritten / totalBytes) : 0;
-        onItemProgress?.(i + 1, items.length, pct);
+    const downloaded = await downloadWithFallback({
+      mediaUrl: item.url,
+      apiBaseUrl,
+      filename,
+      destFile,
+      onProgress: ({ progress }) => {
+        onItemProgress?.(i + 1, items.length, progress);
       },
     });
 

@@ -11,6 +11,7 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform as RNPlatform,
+  GestureResponderEvent,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -42,7 +43,7 @@ import {
 } from '@/lib/platformRegistry';
 import { extractMediaFromApi } from '@/api/oxivClient';
 import { Navbar } from '@/components/Navbar';
-import { Oxi } from '@/components/Oxi';
+import { Oxi, TouchPoint } from '@/components/Oxi';
 import { PlatformBadges } from '@/components/PlatformBadges';
 import { TerminalStream } from '@/components/TerminalStream';
 import { DiagnosticCard } from '@/components/DiagnosticCard';
@@ -68,15 +69,27 @@ export default function DownloaderScreen() {
   const [result, setResult] = useState<MediaResult | null>(null);
   const [error, setError] = useState<ExtractionError | null>(null);
   const [inlineNotice, setInlineNotice] = useState<string | null>(null);
+  const [touchPoint, setTouchPoint] = useState<TouchPoint | null>(null);
 
   const [clipboardSuggestion, setClipboardSuggestion] = useState<{
     url: string;
     platformName: string;
   } | null>(null);
   const lastDismissedClipboard = useRef<string | null>(null);
+  const lastTouchEmitRef = useRef<number>(0);
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   const activePlatform: Platform = detectPlatform(inputUrl);
+
+  const handleScreenTouch = useCallback((e: GestureResponderEvent) => {
+    const now = Date.now();
+    if (now - lastTouchEmitRef.current < 55) return;
+    lastTouchEmitRef.current = now;
+    const { pageX, pageY } = e.nativeEvent;
+    if (typeof pageX === 'number' && typeof pageY === 'number') {
+      setTouchPoint({ x: pageX, y: pageY, ts: now });
+    }
+  }, []);
 
   const handleExtract = useCallback(
     async (overrideUrl?: string) => {
@@ -170,8 +183,8 @@ export default function DownloaderScreen() {
         });
 
         setTimeout(() => {
-          scrollRef.current?.scrollTo({ y: 240, animated: true });
-        }, 180);
+          scrollRef.current?.scrollTo({ y: 420, animated: true });
+        }, 200);
       } else {
         setSteps([
           {
@@ -197,7 +210,7 @@ export default function DownloaderScreen() {
     [inputUrl, settings.apiBaseUrl, t, addRecent, triggerHaptic]
   );
 
-  // Consume external URLs from Recents or Deep Links / Share Sheet
+  // Consume external URLs from Recents or Native Share Sheet / Deep Links
   useEffect(() => {
     if (pendingUrl) {
       const target = pendingUrl;
@@ -271,6 +284,8 @@ export default function DownloaderScreen() {
     <SafeAreaView
       edges={['top', 'bottom']}
       style={[styles.safe, { backgroundColor: colors.canvas }]}
+      onTouchStart={handleScreenTouch}
+      onTouchMove={handleScreenTouch}
     >
       {/* Exact Web Mobile Navbar with Slide-Down Drawer */}
       <Navbar />
@@ -288,7 +303,7 @@ export default function DownloaderScreen() {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          {/* Smart Clipboard Pill (only when a new supported link is detected) */}
+          {/* Smart Clipboard Pill */}
           {clipboardSuggestion && status === 'idle' && (
             <View
               style={[
@@ -333,24 +348,23 @@ export default function DownloaderScreen() {
             </View>
           )}
 
-          {/* Hero Composition (Exact match to oxivdl.vercel.app mobile!) */}
+          {/* Hero Composition — Oxi NEVER shrinks on success (matches web 1:1!) */}
           <View style={styles.heroWrap}>
             <View style={styles.mascotWrap}>
               <Oxi
                 status={status}
-                size={status === 'success' ? 62 : 118}
+                size={118}
                 isFocused={isFocused}
+                touchPoint={touchPoint}
                 onPress={() => triggerHaptic('light')}
               />
             </View>
 
-            {status !== 'success' && (
-              <Text style={[styles.heroTitle, { color: colors.ink }]}>
-                {t.hero.title}
-              </Text>
-            )}
+            <Text style={[styles.heroTitle, { color: colors.ink }]}>
+              {t.hero.title}
+            </Text>
 
-            {/* Single-Row Sleek Input Bar (Matches Brave Screenshot 1) */}
+            {/* Single-Row Sleek Input Bar */}
             <View
               style={[
                 styles.inputBar,
@@ -386,7 +400,6 @@ export default function DownloaderScreen() {
                 ]}
               />
 
-              {/* Compact Square Clear / Paste Icon Button */}
               {inputUrl.length > 0 ? (
                 <Pressable
                   onPress={handleReset}
@@ -419,7 +432,6 @@ export default function DownloaderScreen() {
                 </Pressable>
               )}
 
-              {/* Compact Square Extract Submit Icon Button */}
               <Pressable
                 onPress={() => handleExtract()}
                 disabled={status === 'extracting' || !inputUrl.trim()}
@@ -454,7 +466,7 @@ export default function DownloaderScreen() {
             {/* 2-Row Platform Pills */}
             <PlatformBadges activePlatform={activePlatform} />
 
-            {/* Quick Recent Extractions Pill (Matches Brave Screenshot 1 bottom!) */}
+            {/* Quick Recent Extractions Pill */}
             {status === 'idle' && recents.length > 0 && (
               <Pressable
                 onPress={() => {
@@ -517,8 +529,8 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingHorizontal: 18,
-    paddingTop: 18,
-    paddingBottom: 40,
+    paddingTop: 22,
+    paddingBottom: 42,
   },
   scrollContentCentered: {
     flexGrow: 1,
