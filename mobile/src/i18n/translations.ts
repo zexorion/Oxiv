@@ -62,6 +62,7 @@ export interface MobileTranslations {
     slideCounter: (current: number, total: number) => string;
     permissionDenied: string;
     downloadFailed: string;
+    invalidMediaPayload: string;
     views: string;
     likes: string;
     quotedBadge: string;
@@ -202,6 +203,7 @@ export const en: MobileTranslations = {
     slideCounter: (cur, total) => `${cur} / ${total}`,
     permissionDenied: 'Gallery permission is required to save media.',
     downloadFailed: 'Download failed. Please try again.',
+    invalidMediaPayload: 'The media link expired or returned an invalid file. Try re-extracting the link.',
     views: 'views',
     likes: 'likes',
     quotedBadge: 'QUOTED MEDIA',
@@ -369,6 +371,7 @@ export const ar: MobileTranslations = {
     slideCounter: (cur, total) => `${cur} / ${total}`,
     permissionDenied: 'يلزم منح إذن الوصول للمعرض لحفظ الوسائط.',
     downloadFailed: 'فشل التحميل. حاول مرة أخرى.',
+    invalidMediaPayload: 'انتهت صلاحية رابط الوسائط أو أعاد السيرفر ملفاً غير صالح. جرّب إعادة الاستخراج.',
     views: 'مشاهدة',
     likes: 'إعجاب',
     quotedBadge: 'وسائط مقتبسة',

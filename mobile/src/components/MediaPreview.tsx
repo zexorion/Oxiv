@@ -151,6 +151,7 @@ export const MediaPreview = React.memo(function MediaPreview({
       await downloadAndSaveFormat({
         format,
         title: media.title || `oxiv_${media.platform}`,
+        platform: media.platform,
         apiBaseUrl: settings.apiBaseUrl,
         albumName: settings.saveAlbumName,
         forceShare,
@@ -175,10 +176,12 @@ export const MediaPreview = React.memo(function MediaPreview({
     } catch (err: unknown) {
       triggerHaptic('error');
       const rawMsg = err instanceof Error ? err.message : String(err);
-      const isPerm = rawMsg === 'PERMISSION_DENIED';
-      const displayMsg = isPerm
-        ? t.preview.permissionDenied
-        : `${t.preview.downloadFailed}\n\n${rawMsg}`;
+      const displayMsg =
+        rawMsg === 'PERMISSION_DENIED'
+          ? t.preview.permissionDenied
+          : rawMsg === 'INVALID_MEDIA_PAYLOAD'
+            ? t.preview.invalidMediaPayload
+            : `${t.preview.downloadFailed}\n\n${rawMsg}`;
       setDownloadStates((prev) => ({
         ...prev,
         [key]: { status: 'error', progress: 0, error: displayMsg },
@@ -204,6 +207,7 @@ export const MediaPreview = React.memo(function MediaPreview({
           downloadUrl: current.url,
         },
         title: `${media.title || media.platform}_${activeSlide + 1}`,
+        platform: media.platform,
         apiBaseUrl: settings.apiBaseUrl,
         albumName: settings.saveAlbumName,
         onProgress: ({ stage, progress }) => {
@@ -221,7 +225,9 @@ export const MediaPreview = React.memo(function MediaPreview({
       const displayMsg =
         rawMsg === 'PERMISSION_DENIED'
           ? t.preview.permissionDenied
-          : `${t.preview.downloadFailed}\n\n${rawMsg}`;
+          : rawMsg === 'INVALID_MEDIA_PAYLOAD'
+            ? t.preview.invalidMediaPayload
+            : `${t.preview.downloadFailed}\n\n${rawMsg}`;
       setCurrentItemState({ status: 'error', progress: 0, error: displayMsg });
       Alert.alert(t.preview.downloadFailed, displayMsg);
     }
@@ -243,6 +249,7 @@ export const MediaPreview = React.memo(function MediaPreview({
       const savedCount = await downloadCollectionToGallery({
         items: targetItems,
         title: media.title || `oxiv_${media.platform}`,
+        platform: media.platform,
         apiBaseUrl: settings.apiBaseUrl,
         albumName: settings.saveAlbumName,
         onItemProgress: (current, total, itemProgress) => {
@@ -266,10 +273,12 @@ export const MediaPreview = React.memo(function MediaPreview({
     } catch (err: unknown) {
       triggerHaptic('error');
       const rawMsg = err instanceof Error ? err.message : String(err);
-      const isPerm = rawMsg === 'PERMISSION_DENIED';
-      const displayMsg = isPerm
-        ? t.preview.permissionDenied
-        : `${t.preview.downloadFailed}\n\n${rawMsg}`;
+      const displayMsg =
+        rawMsg === 'PERMISSION_DENIED'
+          ? t.preview.permissionDenied
+          : rawMsg === 'INVALID_MEDIA_PAYLOAD'
+            ? t.preview.invalidMediaPayload
+            : `${t.preview.downloadFailed}\n\n${rawMsg}`;
       setBatchState({ status: 'error', progress: 0, error: displayMsg });
       Alert.alert(t.preview.downloadFailed, displayMsg);
     }

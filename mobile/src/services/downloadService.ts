@@ -1,4 +1,4 @@
-import { Directory, File, Paths } from 'expo-file-system';
+import { Directory, File, FileMode, Paths } from 'expo-file-system';
 import {
   Album,
   Asset,
@@ -21,12 +21,38 @@ export interface SaveProgressCallback {
 const BROWSER_UA =
   'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36';
 
+const ALLOWED_VIDEO_EXTS = new Set(['mp4', 'mov', 'webm', 'mkv', 'm4v', '3gp']);
+const ALLOWED_IMAGE_EXTS = new Set(['jpg', 'png', 'gif', 'webp']);
+const ALLOWED_AUDIO_EXTS = new Set(['mp3', 'm4a', 'aac', 'wav', 'ogg']);
+
+const HEIF_AVIF_BRANDS = new Set([
+  'heic',
+  'heix',
+  'hevc',
+  'hevx',
+  'heim',
+  'heis',
+  'mif1',
+  'msf1',
+  'avif',
+  'avis',
+]);
+
+const ANDROID_SAFE_FILENAME_RE = /^[a-zA-Z0-9_-]+\.[a-z0-9]+$/;
+
 function getPlatformHeaders(targetUrl: string): Record<string, string> {
   const headers: Record<string, string> = {
     'User-Agent': BROWSER_UA,
     Accept: '*/*',
   };
-  if (targetUrl.includes('tiktok')) {
+  if (targetUrl.includes('tikwm.com')) {
+    headers.Referer = 'https://www.tikwm.com/';
+  } else if (
+    targetUrl.includes('tiktok') ||
+    targetUrl.includes('muscdn') ||
+    targetUrl.includes('ibytedtos') ||
+    targetUrl.includes('byteoversea')
+  ) {
     headers.Referer = 'https://www.tiktok.com/';
   } else if (targetUrl.includes('pinterest') || targetUrl.includes('pinimg')) {
     headers.Referer = 'https://www.pinterest.com/';
@@ -40,24 +66,57 @@ function getPlatformHeaders(targetUrl: string): Record<string, string> {
   return headers;
 }
 
-function normalizeExtension(rawExt: string | undefined, fallback: string): string {
-  const cleaned = (rawExt || fallback)
-    .trim()
-    .replace(/^\./, '')
-    .toLowerCase();
-  if (!cleaned || cleaned.length > 6 || !/^[a-z0-9]+$/.test(cleaned)) {
-    return fallback;
+/**
+ * Normalizes and whitelists extensions to values guaranteed to be recognized by
+ * Android's MimeTypeMap so MediaStore routes files to video/image/audio collections.
+ */
+function normalizeExtension(
+  rawExt: string | undefined,
+  mediaType: 'video' | 'image' | 'audio'
+): string {
+  const fallback = mediaType === 'audio' ? 'mp3' : mediaType === 'image' ? 'jpg' : 'mp4';
+  const cleaned = (rawExt || fallback).trim().replace(/^\./, '').toLowerCase();
+  const mapped = cleaned === 'jpeg' || cleaned === 'jfif' ? 'jpg' : cleaned;
+
+  if (mediaType === 'video') {
+    return ALLOWED_VIDEO_EXTS.has(mapped) ? mapped : fallback;
   }
-  if (cleaned === 'jpeg') return 'jpg';
-  return cleaned;
+  if (mediaType === 'image') {
+    return ALLOWED_IMAGE_EXTS.has(mapped) ? mapped : fallback;
+  }
+  return ALLOWED_AUDIO_EXTS.has(mapped) ? mapped : fallback;
 }
 
-function sanitizeFilename(raw: string): string {
-  return raw
-    .replace(/[/\\?%*:|"<>#\s]+/g, '_')
+/**
+ * Strict ASCII allowlist required by Android's MimeTypeMap.getFileExtensionFromUrl(),
+ * which rejects filenames containing punctuation (! , ' & @ + = [ ] etc.) or unencoded
+ * non-ASCII characters (Arabic, emojis, typographic symbols) and returns "" -> MimeType(null).
+ */
+function sanitizeFilename(raw: string, fallbackPrefix = 'oxiv_media'): string {
+  const ascii = raw
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
     .replace(/_+/g, '_')
     .replace(/^_|_$/g, '')
-    .slice(0, 56);
+    .slice(0, 40);
+
+  if (ascii) return ascii;
+
+  const safeFallback = fallbackPrefix
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
+    .slice(0, 32);
+
+  return safeFallback || 'oxiv_media';
+}
+
+function sanitizeAlbumName(raw: string | undefined): string {
+  const cleaned = (raw || 'Oxiv')
+    .replace(/[\u0000-\u001F\u007F"*/:<>?\\|]+/g, '')
+    .replace(/^\.+/, '')
+    .trim()
+    .slice(0, 64);
+  return cleaned || 'Oxiv';
 }
 
 function getCacheDownloadDir(): Directory {
@@ -66,6 +125,169 @@ function getCacheDownloadDir(): Directory {
     dir.create({ idempotent: true });
   }
   return dir;
+}
+
+function safeDeleteFile(file: File): void {
+  try {
+    if (file.exists) {
+      file.delete();
+    }
+  } catch {}
+}
+
+function readMagicHeader(file: File): Uint8Array | null {
+  try {
+    const handle = file.open(FileMode.ReadOnly);
+    try {
+      return handle.readBytesSync(16);
+    } finally {
+      handle.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
+function inspectDownloadedMedia(
+  file: File,
+  expectedType: 'video' | 'image' | 'audio'
+): { valid: boolean; detectedExt?: string } {
+  const header = readMagicHeader(file);
+  if (!header || header.length < 4) {
+    return { valid: true };
+  }
+
+  // Reject HTML / XML / JSON error pages returned with HTTP 200 by upstream CDNs
+  let textSample = '';
+  for (let i = 0; i < header.length; i++) {
+    textSample += String.fromCharCode(header[i]);
+  }
+  const trimmed = textSample.trimStart().toLowerCase();
+  if (
+    trimmed.startsWith('<!doctype') ||
+    trimmed.startsWith('<html') ||
+    trimmed.startsWith('<head') ||
+    trimmed.startsWith('<?xml') ||
+    trimmed.startsWith('{') ||
+    trimmed.startsWith('[')
+  ) {
+    return { valid: false };
+  }
+
+  // JPEG: FF D8 FF
+  if (header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff) {
+    return { valid: true, detectedExt: 'jpg' };
+  }
+
+  // PNG: 89 50 4E 47
+  if (
+    header[0] === 0x89 &&
+    header[1] === 0x50 &&
+    header[2] === 0x4e &&
+    header[3] === 0x47
+  ) {
+    return { valid: true, detectedExt: 'png' };
+  }
+
+  // GIF: GIF8
+  if (
+    header[0] === 0x47 &&
+    header[1] === 0x49 &&
+    header[2] === 0x46 &&
+    header[3] === 0x38
+  ) {
+    return { valid: true, detectedExt: 'gif' };
+  }
+
+  // WebP: RIFF....WEBP
+  if (
+    header.length >= 12 &&
+    header[0] === 0x52 &&
+    header[1] === 0x49 &&
+    header[2] === 0x46 &&
+    header[3] === 0x46 &&
+    header[8] === 0x57 &&
+    header[9] === 0x45 &&
+    header[10] === 0x42 &&
+    header[11] === 0x50
+  ) {
+    return { valid: true, detectedExt: 'webp' };
+  }
+
+  // ISO Base Media (MP4 / MOV / HEIF / AVIF): ....ftyp<brand>
+  if (
+    header.length >= 12 &&
+    header[4] === 0x66 &&
+    header[5] === 0x74 &&
+    header[6] === 0x79 &&
+    header[7] === 0x70
+  ) {
+    const brand = String.fromCharCode(
+      header[8],
+      header[9],
+      header[10],
+      header[11]
+    ).toLowerCase();
+    if (HEIF_AVIF_BRANDS.has(brand)) {
+      return { valid: true };
+    }
+    if (expectedType === 'video') {
+      return { valid: true, detectedExt: 'mp4' };
+    }
+    return { valid: true };
+  }
+
+  // WebM / Matroska: 1A 45 DF A3
+  if (
+    header[0] === 0x1a &&
+    header[1] === 0x45 &&
+    header[2] === 0xdf &&
+    header[3] === 0xa3
+  ) {
+    return { valid: true, detectedExt: expectedType === 'video' ? 'webm' : undefined };
+  }
+
+  return { valid: true };
+}
+
+function reconcileFileExtension(
+  file: File,
+  currentExt: string,
+  detectedExt: string | undefined,
+  expectedType: 'video' | 'image' | 'audio'
+): File {
+  if (!detectedExt || detectedExt === currentExt) return file;
+
+  const isCompatible =
+    (expectedType === 'image' && ALLOWED_IMAGE_EXTS.has(detectedExt)) ||
+    (expectedType === 'video' && ALLOWED_VIDEO_EXTS.has(detectedExt));
+
+  if (!isCompatible) return file;
+
+  const currentName = file.name;
+  const dotIdx = currentName.lastIndexOf('.');
+  const stem = dotIdx > 0 ? currentName.slice(0, dotIdx) : sanitizeFilename(currentName);
+  const nextName = `${stem}.${detectedExt}`;
+
+  try {
+    file.rename(nextName);
+  } catch {
+    // Keep original file if rename fails
+  }
+  return file;
+}
+
+function ensureAndroidSafeMediaFile(file: File, fallbackExt: string): File {
+  const currentName = file.name;
+  if (!ANDROID_SAFE_FILENAME_RE.test(currentName)) {
+    const safeName = `oxiv_${Date.now()}.${fallbackExt}`;
+    try {
+      file.rename(safeName);
+    } catch {
+      // Proceed with existing URI
+    }
+  }
+  return file;
 }
 
 async function ensureGalleryPermission(): Promise<boolean> {
@@ -81,15 +303,26 @@ async function ensureGalleryPermission(): Promise<boolean> {
 /**
  * Uses Expo SDK 58 MediaLibrary Next API (Asset.create / Album.get / Album.create).
  */
-async function saveLocalFileToGallery(localUri: string, albumName: string): Promise<void> {
+async function saveLocalFileToGallery(
+  file: File,
+  albumName: string,
+  fallbackExt: string
+): Promise<void> {
+  const safeFile = ensureAndroidSafeMediaFile(file, fallbackExt);
+  const localUri = safeFile.uri;
+  const safeAlbum = sanitizeAlbumName(albumName);
+
   try {
-    const existingAlbum = await Album.get(albumName);
+    const existingAlbum = await Album.get(safeAlbum);
     if (existingAlbum) {
       await Asset.create(localUri, existingAlbum);
       return;
     }
-    await Album.create(albumName, [localUri], true);
-  } catch {
+    await Album.create(safeAlbum, [localUri], true);
+  } catch (err) {
+    if (__DEV__) {
+      console.warn('[Oxiv] Album save failed, falling back to default gallery:', err);
+    }
     // Fallback: save directly to default Photos/Movies gallery if custom album fails on Android Scoped Storage
     await Asset.create(localUri);
   }
@@ -97,16 +330,19 @@ async function saveLocalFileToGallery(localUri: string, albumName: string): Prom
 
 /**
  * Downloads directly from origin CDN first (fast, no Vercel 4.5 MB serverless limit),
- * and falls back seamlessly to the Oxiv streaming proxy if the CDN blocks direct access.
+ * and falls back seamlessly to the Oxiv streaming proxy if the CDN blocks direct access
+ * or returns a non-media HTML/JSON error page.
  */
 async function downloadWithFallback(params: {
   mediaUrl: string;
   apiBaseUrl: string;
   filename: string;
   destFile: File;
+  expectedType: 'video' | 'image' | 'audio';
+  ext: string;
   onProgress?: SaveProgressCallback;
 }): Promise<File> {
-  const { mediaUrl, apiBaseUrl, filename, destFile, onProgress } = params;
+  const { mediaUrl, apiBaseUrl, filename, destFile, expectedType, ext, onProgress } = params;
 
   const progressHandler = ({
     bytesWritten,
@@ -132,9 +368,14 @@ async function downloadWithFallback(params: {
       onProgress: progressHandler,
     });
     if (direct.exists && direct.size > 0) {
-      return direct;
+      const inspection = inspectDownloadedMedia(direct, expectedType);
+      if (inspection.valid) {
+        return reconcileFileExtension(direct, ext, inspection.detectedExt, expectedType);
+      }
+      safeDeleteFile(direct);
     }
   } catch {
+    safeDeleteFile(destFile);
     // Fall through to proxy
   }
 
@@ -146,10 +387,17 @@ async function downloadWithFallback(params: {
   });
 
   if (!proxied.exists || proxied.size <= 0) {
+    safeDeleteFile(proxied);
     throw new Error('Downloaded file was empty.');
   }
 
-  return proxied;
+  const proxyInspection = inspectDownloadedMedia(proxied, expectedType);
+  if (!proxyInspection.valid) {
+    safeDeleteFile(proxied);
+    throw new Error('INVALID_MEDIA_PAYLOAD');
+  }
+
+  return reconcileFileExtension(proxied, ext, proxyInspection.detectedExt, expectedType);
 }
 
 export function formatBytesCompact(bytes?: number): string {
@@ -166,12 +414,21 @@ export function formatBytesCompact(bytes?: number): string {
 export async function downloadAndSaveFormat(params: {
   format: MediaFormat;
   title: string;
+  platform?: string;
   apiBaseUrl: string;
   albumName: string;
   forceShare?: boolean;
   onProgress?: SaveProgressCallback;
 }): Promise<void> {
-  const { format, title, apiBaseUrl, albumName, forceShare = false, onProgress } = params;
+  const {
+    format,
+    title,
+    platform,
+    apiBaseUrl,
+    albumName,
+    forceShare = false,
+    onProgress,
+  } = params;
 
   const isVisualMedia = format.type === 'video' || format.type === 'image';
   const shouldSaveToGallery = isVisualMedia && !forceShare;
@@ -183,10 +440,11 @@ export async function downloadAndSaveFormat(params: {
     }
   }
 
-  const defaultExt =
-    format.type === 'audio' ? 'mp3' : format.type === 'image' ? 'jpg' : 'mp4';
-  const ext = normalizeExtension(format.extension, defaultExt);
-  const safeBase = sanitizeFilename(title || 'oxiv_media') || 'oxiv_media';
+  const mediaType: 'video' | 'image' | 'audio' =
+    format.type === 'audio' ? 'audio' : format.type === 'image' ? 'image' : 'video';
+  const ext = normalizeExtension(format.extension, mediaType);
+  const fallbackPrefix = platform ? `oxiv_${platform}` : 'oxiv_media';
+  const safeBase = sanitizeFilename(title || fallbackPrefix, fallbackPrefix);
   const filename = `${safeBase}_${Date.now()}.${ext}`;
   const destFile = new File(getCacheDownloadDir(), filename);
 
@@ -197,23 +455,26 @@ export async function downloadAndSaveFormat(params: {
     apiBaseUrl,
     filename,
     destFile,
+    expectedType: mediaType,
+    ext,
     onProgress,
   });
 
   onProgress?.({ stage: 'saving', progress: 1 });
 
   if (shouldSaveToGallery) {
-    await saveLocalFileToGallery(downloadedFile.uri, albumName);
     try {
-      downloadedFile.delete();
-    } catch {}
+      await saveLocalFileToGallery(downloadedFile, albumName, ext);
+    } finally {
+      safeDeleteFile(downloadedFile);
+    }
   } else {
     const canShare = await Sharing.isAvailableAsync();
     if (!canShare) {
       throw new Error('Sharing is unavailable on this device.');
     }
     await Sharing.shareAsync(downloadedFile.uri, {
-      dialogTitle: filename,
+      dialogTitle: downloadedFile.name,
     });
   }
 }
@@ -224,11 +485,12 @@ export async function downloadAndSaveFormat(params: {
 export async function downloadCollectionToGallery(params: {
   items: MediaItem[];
   title: string;
+  platform?: string;
   apiBaseUrl: string;
   albumName: string;
   onItemProgress?: (current: number, total: number, itemProgress: number) => void;
 }): Promise<number> {
-  const { items, title, apiBaseUrl, albumName, onItemProgress } = params;
+  const { items, title, platform, apiBaseUrl, albumName, onItemProgress } = params;
 
   const granted = await ensureGalleryPermission();
   if (!granted) {
@@ -236,15 +498,14 @@ export async function downloadCollectionToGallery(params: {
   }
 
   const dir = getCacheDownloadDir();
-  const safeBase = sanitizeFilename(title || 'oxiv_album') || 'oxiv_album';
+  const fallbackPrefix = platform ? `oxiv_${platform}` : 'oxiv_album';
+  const safeBase = sanitizeFilename(title || fallbackPrefix, fallbackPrefix);
   let savedCount = 0;
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    const ext = normalizeExtension(
-      item.extension,
-      item.type === 'video' ? 'mp4' : 'jpg'
-    );
+    const mediaType: 'video' | 'image' = item.type === 'video' ? 'video' : 'image';
+    const ext = normalizeExtension(item.extension, mediaType);
     const filename = `${safeBase}_${i + 1}_${Date.now()}.${ext}`;
     const destFile = new File(dir, filename);
 
@@ -255,17 +516,19 @@ export async function downloadCollectionToGallery(params: {
       apiBaseUrl,
       filename,
       destFile,
+      expectedType: mediaType,
+      ext,
       onProgress: ({ progress }) => {
         onItemProgress?.(i + 1, items.length, progress);
       },
     });
 
-    await saveLocalFileToGallery(downloaded.uri, albumName);
-    savedCount += 1;
-
     try {
-      downloaded.delete();
-    } catch {}
+      await saveLocalFileToGallery(downloaded, albumName, ext);
+      savedCount += 1;
+    } finally {
+      safeDeleteFile(downloaded);
+    }
   }
 
   return savedCount;
