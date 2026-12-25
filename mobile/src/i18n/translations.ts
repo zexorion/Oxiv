@@ -139,6 +139,19 @@ export interface MobileTranslations {
     historyCleared: string;
     versionLabel: string;
   };
+  update: {
+    available: (version: string) => string;
+    download: string;
+    sectionTitle: string;
+    sectionDesc: string;
+    currentVersionLabel: (version: string) => string;
+    checkNow: string;
+    checking: string;
+    upToDate: string;
+    updateReady: (version: string) => string;
+    openReleases: string;
+    checkFailed: string;
+  };
 }
 
 export const en: MobileTranslations = {
@@ -307,6 +320,19 @@ export const en: MobileTranslations = {
     historyCleared: 'History Cleared',
     versionLabel: 'SPEC 2.0 • MONOCHROME GRIDLINES • OXIV MOBILE',
   },
+  update: {
+    available: (version) => `Update v${version} available`,
+    download: 'Download',
+    sectionTitle: 'App Updates',
+    sectionDesc: 'Check GitHub Releases for the latest signed Oxiv Mobile APK.',
+    currentVersionLabel: (version) => `Installed: v${version}`,
+    checkNow: 'Check for Updates',
+    checking: 'Checking...',
+    upToDate: 'You are on the latest version',
+    updateReady: (version) => `v${version} is available on GitHub`,
+    openReleases: 'Open Releases',
+    checkFailed: 'Could not reach GitHub Releases',
+  },
 };
 
 export const ar: MobileTranslations = {
@@ -474,5 +500,18 @@ export const ar: MobileTranslations = {
     clearHistoryBtn: 'مسح السجل',
     historyCleared: 'تم مسح السجل',
     versionLabel: 'SPEC 2.0 • MONOCHROME GRIDLINES • OXIV MOBILE',
+  },
+  update: {
+    available: (version) => `تحديث جديد v${version} متاح`,
+    download: 'تحميل',
+    sectionTitle: 'تحديثات التطبيق',
+    sectionDesc: 'تحقق من إصدارات GitHub للحصول على أحدث نسخة من تطبيق Oxiv.',
+    currentVersionLabel: (version) => `الإصدار المثبّت: v${version}`,
+    checkNow: 'تحقق من التحديثات',
+    checking: 'جاري الفحص...',
+    upToDate: 'تستخدم أحدث إصدار متاح',
+    updateReady: (version) => `الإصدار v${version} متاح على GitHub`,
+    openReleases: 'فتح الإصدارات',
+    checkFailed: 'تعذر الاتصال بـ GitHub',
   },
 };

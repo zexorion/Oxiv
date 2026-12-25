@@ -7,8 +7,10 @@ import {
   Switch,
   TextInput,
   StyleSheet,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import * as Linking from 'expo-linking';
 import {
   Sun,
   Moon,
@@ -19,7 +21,14 @@ import {
   Trash2,
   Check,
   RotateCcw,
+  ArrowUpCircle,
+  ExternalLink,
+  RefreshCw,
 } from 'lucide-react-native';
+import {
+  GITHUB_RELEASES_PAGE_URL,
+  getInstalledAppVersion,
+} from '@/services/updateService';
 import { useTheme } from '@/theme/ThemeContext';
 import { useI18n } from '@/i18n/I18nContext';
 import { useAppState } from '@/context/AppStateContext';
@@ -39,11 +48,43 @@ export default function SettingsScreen() {
     clearRecents,
     recents,
     triggerHaptic,
+    availableUpdate,
+    checkUpdates,
   } = useAppState();
 
   const [endpointDraft, setEndpointDraft] = useState(settings.apiBaseUrl);
   const [endpointSaved, setEndpointSaved] = useState(false);
   const [historyCleared, setHistoryCleared] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateCheckStatus, setUpdateCheckStatus] = useState<
+    'idle' | 'up-to-date' | 'available' | 'failed'
+  >('idle');
+  const installedVersion = getInstalledAppVersion();
+
+  const handleCheckUpdates = async () => {
+    triggerHaptic('light');
+    setCheckingUpdate(true);
+    setUpdateCheckStatus('idle');
+    const info = await checkUpdates(true);
+    setCheckingUpdate(false);
+    if (!info) {
+      setUpdateCheckStatus('failed');
+      return;
+    }
+    if (info.hasUpdate) {
+      triggerHaptic('success');
+      setUpdateCheckStatus('available');
+    } else {
+      triggerHaptic('light');
+      setUpdateCheckStatus('up-to-date');
+    }
+  };
+
+  const handleOpenReleases = () => {
+    triggerHaptic('light');
+    const url = availableUpdate?.releaseUrl || GITHUB_RELEASES_PAGE_URL;
+    Linking.openURL(url).catch(() => {});
+  };
 
   useEffect(() => {
     setEndpointDraft(settings.apiBaseUrl);
@@ -514,6 +555,130 @@ export default function SettingsScreen() {
                   {historyCleared ? t.settings.historyCleared : t.settings.clearHistoryBtn}
                 </Text>
               </Pressable>
+            </View>
+          </View>
+        </View>
+
+        {/* SECTION 5: APP UPDATES (GITHUB RELEASES) */}
+        <View style={[styles.section, styles.sectionBorderTop, { borderTopColor: colors.hairline }]}>
+          <View
+            style={[
+              styles.sectionHeadRow,
+              { flexDirection: isRTL ? 'row-reverse' : 'row' },
+            ]}
+          >
+            <ArrowUpCircle size={18} color={colors.muted} />
+            <Text style={[styles.sectionTitle, { color: colors.ink }]}>
+              {t.update.sectionTitle}
+            </Text>
+          </View>
+          <Text
+            style={[
+              styles.sectionDesc,
+              { color: colors.muted, textAlign: isRTL ? 'right' : 'left' },
+            ]}
+          >
+            {t.update.sectionDesc}
+          </Text>
+
+          <View
+            style={[
+              styles.card,
+              { backgroundColor: colors.surfaceCard, borderColor: colors.hairline },
+            ]}
+          >
+            <View
+              style={[
+                styles.cardHeaderRow,
+                { flexDirection: isRTL ? 'row-reverse' : 'row' },
+              ]}
+            >
+              <Text style={[styles.cardLabel, { color: colors.ink }]}>
+                {t.update.currentVersionLabel(installedVersion)}
+              </Text>
+              {availableUpdate?.hasUpdate ? (
+                <View
+                  style={[
+                    styles.zeroBadge,
+                    { backgroundColor: colors.surfaceElevated, borderColor: colors.hairlineStrong },
+                  ]}
+                >
+                  <Text style={[styles.zeroBadgeText, { color: colors.ink }]}>
+                    v{availableUpdate.latestVersion}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+
+            {availableUpdate?.hasUpdate ? (
+              <Text
+                style={[
+                  styles.rowDesc,
+                  { color: colors.ink, textAlign: isRTL ? 'right' : 'left' },
+                ]}
+              >
+                {t.update.updateReady(availableUpdate.latestVersion)}
+              </Text>
+            ) : updateCheckStatus === 'up-to-date' ? (
+              <Text
+                style={[
+                  styles.rowDesc,
+                  { color: colors.success, textAlign: isRTL ? 'right' : 'left' },
+                ]}
+              >
+                {t.update.upToDate}
+              </Text>
+            ) : updateCheckStatus === 'failed' ? (
+              <Text
+                style={[
+                  styles.rowDesc,
+                  { color: colors.muted, textAlign: isRTL ? 'right' : 'left' },
+                ]}
+              >
+                {t.update.checkFailed}
+              </Text>
+            ) : null}
+
+            <View style={styles.endpointActions}>
+              <Pressable
+                onPress={handleCheckUpdates}
+                disabled={checkingUpdate}
+                style={({ pressed }) => [
+                  styles.secondaryBtn,
+                  {
+                    backgroundColor: colors.surfaceElevated,
+                    borderColor: colors.hairline,
+                    opacity: pressed || checkingUpdate ? 0.75 : 1,
+                  },
+                ]}
+              >
+                {checkingUpdate ? (
+                  <ActivityIndicator size="small" color={colors.ink} />
+                ) : (
+                  <RefreshCw size={13} color={colors.ink} />
+                )}
+                <Text style={[styles.secondaryBtnText, { color: colors.ink }]}>
+                  {checkingUpdate ? t.update.checking : t.update.checkNow}
+                </Text>
+              </Pressable>
+
+              {availableUpdate?.hasUpdate && (
+                <Pressable
+                  onPress={handleOpenReleases}
+                  style={({ pressed }) => [
+                    styles.primaryBtn,
+                    {
+                      backgroundColor: colors.btnPrimaryBg,
+                      opacity: pressed ? 0.85 : 1,
+                    },
+                  ]}
+                >
+                  <ExternalLink size={13} color={colors.btnPrimaryFg} />
+                  <Text style={[styles.primaryBtnText, { color: colors.btnPrimaryFg }]}>
+                    {t.update.openReleases}
+                  </Text>
+                </Pressable>
+              )}
             </View>
           </View>
         </View>

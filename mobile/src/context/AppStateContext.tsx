@@ -2,6 +2,12 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { AppSettings, Platform, RecentExtraction } from '@/types';
+import {
+  UpdateInfo,
+  checkForMobileUpdate,
+  dismissUpdateVersion,
+  getDismissedUpdateVersion,
+} from '@/services/updateService';
 
 export const DEFAULT_API_BASE_URL = 'https://oxivdl.vercel.app';
 
@@ -28,6 +34,10 @@ interface AppStateContextValue {
   queueExternalUrl: (url: string) => void;
   consumePendingUrl: (id: number) => void;
   triggerHaptic: (type?: 'light' | 'medium' | 'success' | 'error') => void;
+  availableUpdate: UpdateInfo | null;
+  updateDismissed: boolean;
+  checkUpdates: (force?: boolean) => Promise<UpdateInfo | null>;
+  dismissUpdate: () => void;
 }
 
 const AppStateContext = createContext<AppStateContextValue | null>(null);
@@ -36,6 +46,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [recents, setRecents] = useState<RecentExtraction[]>([]);
   const [pendingRequest, setPendingRequest] = useState<{ url: string; id: number } | null>(null);
+  const [availableUpdate, setAvailableUpdate] = useState<UpdateInfo | null>(null);
+  const [updateDismissed, setUpdateDismissed] = useState(false);
 
   useEffect(() => {
     Promise.all([AsyncStorage.getItem(SETTINGS_KEY), AsyncStorage.getItem(RECENTS_KEY)])
@@ -109,6 +121,31 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     setPendingRequest((prev) => (prev && prev.id === id ? null : prev));
   }, []);
 
+  const checkUpdates = useCallback(async (force = false): Promise<UpdateInfo | null> => {
+    const [info, dismissed] = await Promise.all([
+      checkForMobileUpdate(force),
+      getDismissedUpdateVersion(),
+    ]);
+    if (info) {
+      setAvailableUpdate(info);
+      setUpdateDismissed(
+        !force && Boolean(dismissed && dismissed === info.latestVersion)
+      );
+    }
+    return info;
+  }, []);
+
+  const dismissUpdate = useCallback(() => {
+    setUpdateDismissed(true);
+    if (availableUpdate?.latestVersion) {
+      dismissUpdateVersion(availableUpdate.latestVersion).catch(() => {});
+    }
+  }, [availableUpdate?.latestVersion]);
+
+  useEffect(() => {
+    checkUpdates(false).catch(() => {});
+  }, [checkUpdates]);
+
   const triggerHaptic = useCallback(
     (type: 'light' | 'medium' | 'success' | 'error' = 'light') => {
       if (!settings.hapticsEnabled) return;
@@ -140,6 +177,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       queueExternalUrl,
       consumePendingUrl,
       triggerHaptic,
+      availableUpdate,
+      updateDismissed,
+      checkUpdates,
+      dismissUpdate,
     }),
     [
       settings,
@@ -153,6 +194,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       queueExternalUrl,
       consumePendingUrl,
       triggerHaptic,
+      availableUpdate,
+      updateDismissed,
+      checkUpdates,
+      dismissUpdate,
     ]
   );
 

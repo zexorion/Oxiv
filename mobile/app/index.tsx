@@ -43,6 +43,7 @@ import {
 } from '@/lib/platformRegistry';
 import { extractMediaFromApi } from '@/api/oxivClient';
 import { Navbar } from '@/components/Navbar';
+import { UpdateBanner } from '@/components/UpdateBanner';
 import { Oxi, TouchPoint } from '@/components/Oxi';
 import { PlatformBadges } from '@/components/PlatformBadges';
 import { TerminalStream } from '@/components/TerminalStream';
@@ -296,6 +297,9 @@ export default function DownloaderScreen() {
     >
       {/* Exact Web Mobile Navbar with Slide-Down Drawer */}
       <Navbar />
+
+      {/* Non-intrusive GitHub Release Update Strip */}
+      <UpdateBanner />
 
       <KeyboardAvoidingView
         style={styles.flex}
