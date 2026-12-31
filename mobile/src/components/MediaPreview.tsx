@@ -31,6 +31,7 @@ import {
 import { DownloadState, MediaFormat, MediaItem, MediaResult } from '@/types';
 import { useTheme } from '@/theme/ThemeContext';
 import { useI18n } from '@/i18n/I18nContext';
+import { CollectionKind } from '@/i18n/translations';
 import { useAppState } from '@/context/AppStateContext';
 import { FONTS } from '@/theme/tokens';
 import { PlatformIcon } from './PlatformIcon';
@@ -77,6 +78,7 @@ export const MediaPreview = React.memo(function MediaPreview({
 
   const [activeSlide, setActiveSlide] = useState(0);
   const [isPlayingVideo, setIsPlayingVideo] = useState(false);
+  const [playingSlideIndex, setPlayingSlideIndex] = useState<number | null>(null);
   const [downloadStates, setDownloadStates] = useState<Record<string, DownloadState>>({});
   const [batchState, setBatchState] = useState<DownloadState>({ status: 'idle', progress: 0 });
   const [currentItemState, setCurrentItemState] = useState<DownloadState>({
@@ -84,15 +86,27 @@ export const MediaPreview = React.memo(function MediaPreview({
     progress: 0,
   });
 
-  // Compact Photo Picker Modal state (replaces 16+ individual photo cards)
+  // Compact Media Picker Modal state (replaces stacked individual cards)
   const [isPickerOpen, setIsPickerOpen] = useState(false);
   const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
 
   const collectionItems: MediaItem[] = useMemo(() => media.items ?? [], [media.items]);
   const isCarousel = collectionItems.length > 1;
 
+  const collectionKind = useMemo<CollectionKind>(() => {
+    if (collectionItems.length === 0) return 'photos';
+    const photos = collectionItems.filter((it) => it.type === 'image').length;
+    const videos = collectionItems.filter((it) => it.type === 'video').length;
+    if (photos > 0 && videos > 0) return 'mixed';
+    if (videos > 0) return 'videos';
+    return 'photos';
+  }, [collectionItems]);
+
+  const activeSlideItem = isCarousel ? collectionItems[activeSlide] ?? null : null;
+
   useEffect(() => {
     setIsPlayingVideo(false);
+    setPlayingSlideIndex(null);
     setActiveSlide(0);
     setDownloadStates({});
     setBatchState({ status: 'idle', progress: 0 });
@@ -109,9 +123,14 @@ export const MediaPreview = React.memo(function MediaPreview({
     return vid?.downloadUrl ?? null;
   }, [media.formats, isCarousel]);
 
+  const collectionUrls = useMemo(
+    () => new Set(collectionItems.map((it) => it.url)),
+    [collectionItems]
+  );
+
   /**
    * For multi-item photo/video albums (isCarousel), we consolidate all individual
-   * image streams into the compact Collection Box + Photo Picker Modal, and only
+   * collection streams into the compact Collection Box + Media Picker Modal, and only
    * show extra distinct streams (e.g. Isolated Soundtrack MP3) below!
    */
   const downloadableFormats = useMemo(
@@ -120,18 +139,20 @@ export const MediaPreview = React.memo(function MediaPreview({
         if (f.type === 'archive' || !f.downloadUrl || !f.downloadUrl.startsWith('http')) {
           return false;
         }
-        if (isCarousel && f.type === 'image') {
+        if (isCarousel && (f.type === 'image' || collectionUrls.has(f.downloadUrl))) {
           return false;
         }
         return true;
       }),
-    [media.formats, isCarousel]
+    [media.formats, isCarousel, collectionUrls]
   );
 
   const onViewableItemsChanged = useCallback(
     ({ viewableItems }: { viewableItems: Array<{ index?: number | null }> }) => {
       if (viewableItems.length > 0 && typeof viewableItems[0].index === 'number') {
-        setActiveSlide(viewableItems[0].index);
+        const nextIndex = viewableItems[0].index;
+        setActiveSlide(nextIndex);
+        setPlayingSlideIndex((prev) => (prev === nextIndex ? prev : null));
         setCurrentItemState({ status: 'idle', progress: 0 });
       }
     },
@@ -365,14 +386,40 @@ export const MediaPreview = React.memo(function MediaPreview({
               showsHorizontalScrollIndicator={false}
               onViewableItemsChanged={onViewableItemsChanged}
               viewabilityConfig={{ itemVisiblePercentThreshold: 60 }}
-              renderItem={({ item }) => (
+              renderItem={({ item, index }) => (
                 <View style={styles.carouselSlide}>
-                  <Image
-                    source={{ uri: item.thumbnail || item.url }}
-                    style={styles.carouselImage}
-                    contentFit="contain"
-                    transition={180}
-                  />
+                  {item.type === 'video' ? (
+                    playingSlideIndex === index ? (
+                      <ActiveVideoPlayer uri={item.url} />
+                    ) : (
+                      <Pressable
+                        onPress={() => {
+                          triggerHaptic('light');
+                          setPlayingSlideIndex(index);
+                        }}
+                        style={styles.videoPosterWrap}
+                      >
+                        <Image
+                          source={{ uri: item.thumbnail || item.url }}
+                          style={styles.carouselImage}
+                          contentFit="contain"
+                          transition={180}
+                        />
+                        <View style={styles.playOverlay}>
+                          <View style={styles.playButton}>
+                            <Play size={22} color="#141414" fill="#141414" />
+                          </View>
+                        </View>
+                      </Pressable>
+                    )
+                  ) : (
+                    <Image
+                      source={{ uri: item.thumbnail || item.url }}
+                      style={styles.carouselImage}
+                      contentFit="contain"
+                      transition={180}
+                    />
+                  )}
                 </View>
               )}
             />
@@ -385,7 +432,11 @@ export const MediaPreview = React.memo(function MediaPreview({
                 },
               ]}
             >
-              <Layers size={11} color="#ffffff" />
+              {activeSlideItem?.type === 'video' ? (
+                <Film size={11} color="#ffffff" />
+              ) : (
+                <Layers size={11} color="#ffffff" />
+              )}
               <Text style={styles.floatingBadgeText}>
                 {t.preview.slideCounter(activeSlide + 1, collectionItems.length)}
               </Text>
@@ -551,7 +602,7 @@ export const MediaPreview = React.memo(function MediaPreview({
                     )
                   : batchState.status === 'saved'
                     ? t.preview.savedBatch(batchState.batchCurrent ?? collectionItems.length)
-                    : t.preview.saveAllGallery(collectionItems.length)}
+                    : t.preview.saveAllGallery(collectionItems.length, collectionKind)}
               </Text>
             </View>
             {batchState.status === 'downloading' && (
@@ -611,7 +662,10 @@ export const MediaPreview = React.memo(function MediaPreview({
               >
                 {currentItemState.status === 'saved'
                   ? t.preview.saved
-                  : t.preview.saveCurrentPhoto(activeSlide + 1)}
+                  : t.preview.saveCurrentPhoto(
+                      activeSlide + 1,
+                      activeSlideItem?.type === 'video'
+                    )}
               </Text>
             </Pressable>
 
@@ -632,7 +686,7 @@ export const MediaPreview = React.memo(function MediaPreview({
             >
               <Grid size={14} color={colors.ink} />
               <Text style={[styles.collectionSubText, { color: colors.ink }]}>
-                {t.preview.selectPhotos(collectionItems.length)}
+                {t.preview.selectPhotos(collectionItems.length, collectionKind)}
               </Text>
             </Pressable>
           </View>
@@ -820,7 +874,7 @@ export const MediaPreview = React.memo(function MediaPreview({
             ]}
           >
             <Text style={[styles.modalTitle, { color: colors.ink }]}>
-              {t.preview.selectPhotosTitle}
+              {t.preview.selectPhotosTitle(collectionKind)}
             </Text>
             <Pressable
               onPress={() => setIsPickerOpen(false)}
@@ -910,6 +964,7 @@ export const MediaPreview = React.memo(function MediaPreview({
                       { backgroundColor: colors.overlayDark },
                     ]}
                   >
+                    {item.type === 'video' && <Film size={10} color="#ffffff" />}
                     <Text style={styles.gridIndexText}>{index + 1}</Text>
                   </View>
                   <View
@@ -1327,6 +1382,9 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 6,
     left: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 4,

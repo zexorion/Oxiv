@@ -1376,7 +1376,7 @@ export function MediaPreview({ media, onReset }: MediaPreviewProps) {
                           handleTogglePhoto(index);
                         }
                       }}
-                      aria-label={`Toggle photo ${index + 1}`}
+                      aria-label={`Toggle ${item.type === 'video' ? 'video' : 'photo'} ${index + 1}`}
                       aria-pressed={isSelected}
                       className={`aspect-square-grid-item rounded-lg overflow-hidden border transition-all cursor-pointer select-none outline-none group ${
                         isSelected
@@ -1387,15 +1387,16 @@ export function MediaPreview({ media, onReset }: MediaPreviewProps) {
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={item.thumbnail || item.url}
-                        alt={`Photo ${index + 1}`}
+                        alt={`${item.type === 'video' ? 'Video' : 'Photo'} ${index + 1}`}
                         referrerPolicy="no-referrer"
                         loading="lazy"
                         className="absolute inset-0 w-full h-full object-cover transition-transform group-hover:scale-105 pointer-events-none"
                       />
 
-                      {/* Slide Index Badge */}
-                      <span className="absolute bottom-1.5 left-1.5 z-10 px-1.5 py-0.5 rounded bg-black/60 border border-white/20 text-[10px] font-mono text-white backdrop-blur-xs font-semibold shadow-xs pointer-events-none">
-                        #{index + 1}
+                      {/* Slide Index & Type Badge */}
+                      <span className="absolute bottom-1.5 left-1.5 z-10 px-1.5 py-0.5 rounded bg-black/60 border border-white/20 text-[10px] font-mono text-white backdrop-blur-xs font-semibold shadow-xs pointer-events-none inline-flex items-center gap-1">
+                        {item.type === 'video' && <Film className="w-2.5 h-2.5" />}
+                        <span>#{index + 1}</span>
                       </span>
 
                       {/* Monochrome Selection Checkmark Badge */}

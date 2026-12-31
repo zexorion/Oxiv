@@ -776,8 +776,149 @@ export async function extractX(url: string): Promise<MediaResult> {
 
   const firstMedia = mediaDetails[0];
 
-  // ─── Case 1: Video or Looping Animated GIF ───
-  if (firstMedia.type === 'video' || firstMedia.type === 'animated_gif') {
+  // ─── Case 1: Multi-Item Collection (Multi-Video, Multi-Photo, or Mixed Media) ───
+  if (mediaDetails.length > 1) {
+    const collectionItems: MediaItem[] = [];
+
+    for (let idx = 0; idx < mediaDetails.length; idx++) {
+      const entry = mediaDetails[idx];
+
+      if (entry.type === 'video' || entry.type === 'animated_gif') {
+        const isGif = entry.type === 'animated_gif';
+        const mp4Variants = (entry.video_info.variants || [])
+          .filter((v) => v.content_type === 'video/mp4' && v.url)
+          .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+
+        const topVariant = mp4Variants[0];
+        if (!topVariant) continue;
+
+        const res =
+          extractResolutionFromUrl(topVariant.url) ||
+          (entry.original_info
+            ? `${entry.original_info.width}x${entry.original_info.height}`
+            : undefined);
+
+        collectionItems.push({
+          id: isGif ? `x-gif-${idx + 1}` : `x-video-${idx + 1}`,
+          type: 'video',
+          url: topVariant.url,
+          thumbnail: entry.media_url_https,
+          resolution: res,
+          extension: 'mp4',
+          label: isGif ? `GIF ${idx + 1}` : `Video ${idx + 1}`,
+        });
+      } else if (entry.media_url_https) {
+        const masterUrl = withTwitterImageSize(entry.media_url_https, 'orig');
+        const res = entry.original_info
+          ? `${entry.original_info.width}x${entry.original_info.height}`
+          : undefined;
+
+        collectionItems.push({
+          id: `x-photo-${idx + 1}`,
+          type: 'image',
+          url: masterUrl,
+          thumbnail: withTwitterImageSize(entry.media_url_https, 'small'),
+          resolution: res,
+          extension: 'jpg',
+          label: `Photo ${idx + 1}`,
+        });
+      }
+    }
+
+    if (collectionItems.length === 0) {
+      throw new ExtractionPipelineError(
+        'EXTRACTION_FAILED',
+        'No downloadable media streams found in this post.',
+        {
+          technicalDetail: `All ${mediaDetails.length} media items failed stream resolution for tweet ${targetTweet.id_str || tweetId}`,
+          platform: 'x',
+          statusHint: 500,
+        }
+      );
+    }
+
+    thumbnail =
+      firstMedia.type === 'photo' && firstMedia.media_url_https
+        ? withTwitterImageSize(firstMedia.media_url_https, 'large')
+        : collectionItems[0].thumbnail || collectionItems[0].url;
+    dimensions = collectionItems[0].resolution;
+
+    if (collectionItems.length === 1) {
+      const only = collectionItems[0];
+      const sizeBytes = await getRealContentLength(only.url);
+      const isVideo = only.type === 'video';
+      formats.push({
+        id: only.id,
+        type: isVideo ? 'video' : 'image',
+        label: only.resolution
+          ? `${isVideo ? 'HD Video' : 'Original Master Photo'} (${only.resolution})`
+          : isVideo
+          ? 'High Definition (MP4)'
+          : 'Original Master Photo (JPG)',
+        quality: isVideo ? 'HD Master' : 'Master 100%',
+        resolution: only.resolution,
+        extension: only.extension,
+        size: sizeBytes && sizeBytes > 0 ? formatBytes(sizeBytes) : 'Direct Stream',
+        downloadUrl: only.url,
+        isLossless: true,
+      });
+    } else {
+      isCollection = true;
+      itemCount = collectionItems.length;
+      items = collectionItems;
+
+      const videoCount = collectionItems.filter((it) => it.type === 'video').length;
+      const photoCount = collectionItems.filter((it) => it.type === 'image').length;
+
+      const archiveLabel =
+        videoCount > 0 && photoCount > 0
+          ? `Download All Media (${collectionItems.length} Items) + ZIP`
+          : videoCount > 0
+          ? `Download All Videos (${collectionItems.length}) + ZIP`
+          : `Download All Photos (${collectionItems.length}) + ZIP`;
+
+      const archiveSize =
+        videoCount > 0 && photoCount > 0
+          ? `${collectionItems.length} Items`
+          : videoCount > 0
+          ? `${collectionItems.length} Videos`
+          : `${collectionItems.length} Photos`;
+
+      // Archive format row for multi-item collection packaging
+      formats.push({
+        id: 'x-collection-zip',
+        type: 'archive',
+        label: archiveLabel,
+        quality: 'Master Package',
+        extension: 'zip',
+        size: archiveSize,
+        downloadUrl: '#zip',
+        isLossless: true,
+      });
+
+      // Add individual stream download rows in original post order
+      for (let i = 0; i < collectionItems.length; i++) {
+        const it = collectionItems[i];
+        const isVideo = it.type === 'video';
+        const baseLabel = it.label || (isVideo ? `Video ${i + 1}` : `Photo ${i + 1}`);
+
+        formats.push({
+          id: it.id,
+          type: isVideo ? 'video' : 'image',
+          label: it.resolution
+            ? `${baseLabel} (${it.resolution})`
+            : `${baseLabel} (${it.extension.toUpperCase()})`,
+          quality: isVideo ? 'HD Master' : 'Master',
+          resolution: it.resolution,
+          extension: it.extension,
+          size: 'Direct Stream',
+          downloadUrl: it.url,
+          isLossless: true,
+        });
+      }
+    }
+  } else if (firstMedia.type === 'video' || firstMedia.type === 'animated_gif') {
+    // ─── Case 2: Single Video or Looping Animated GIF ───
     const isGif = firstMedia.type === 'animated_gif';
     thumbnail = firstMedia.media_url_https;
 
@@ -858,82 +999,31 @@ export async function extractX(url: string): Promise<MediaResult> {
       });
     }
   } else {
-    // ─── Case 2: Photo Post (1 to 4 Images) ───
-    const photoMedia = mediaDetails.filter((m): m is SyndicationMediaPhoto => m.type === 'photo');
-    thumbnail = photoMedia[0]?.media_url_https
-      ? withTwitterImageSize(photoMedia[0].media_url_https, 'large')
+    // ─── Case 3: Single Photo Post ───
+    thumbnail = firstMedia.media_url_https
+      ? withTwitterImageSize(firstMedia.media_url_https, 'large')
       : '';
-    if (photoMedia[0]?.original_info) {
-      dimensions = `${photoMedia[0].original_info.width}x${photoMedia[0].original_info.height}`;
+    if (firstMedia.original_info) {
+      dimensions = `${firstMedia.original_info.width}x${firstMedia.original_info.height}`;
     }
 
-    if (photoMedia.length === 1) {
-      const p = photoMedia[0];
-      const masterUrl = withTwitterImageSize(p.media_url_https, 'orig');
-      const sizeBytes = await getRealContentLength(masterUrl);
-      const res = p.original_info ? `${p.original_info.width}x${p.original_info.height}` : dimensions;
+    const masterUrl = withTwitterImageSize(firstMedia.media_url_https, 'orig');
+    const sizeBytes = await getRealContentLength(masterUrl);
+    const res = firstMedia.original_info
+      ? `${firstMedia.original_info.width}x${firstMedia.original_info.height}`
+      : dimensions;
 
-      formats.push({
-        id: 'x-photo-1',
-        type: 'image',
-        label: res ? `Original Master Photo (${res})` : 'Original Master Photo (JPG)',
-        quality: 'Master 100%',
-        resolution: res,
-        extension: 'jpg',
-        size: sizeBytes && sizeBytes > 0 ? formatBytes(sizeBytes) : 'Direct Stream',
-        downloadUrl: masterUrl,
-        isLossless: true,
-      });
-    } else {
-      // Multi-Photo Post
-      isCollection = true;
-      itemCount = photoMedia.length;
-
-      items = photoMedia.map((photo, index) => {
-        const masterUrl = withTwitterImageSize(photo.media_url_https, 'orig');
-        const res = photo.original_info ? `${photo.original_info.width}x${photo.original_info.height}` : undefined;
-        return {
-          id: `x-photo-${index + 1}`,
-          type: 'image',
-          url: masterUrl,
-          thumbnail: withTwitterImageSize(photo.media_url_https, 'small'),
-          resolution: res,
-          extension: 'jpg',
-          label: `Photo ${index + 1}`,
-        };
-      });
-
-      // Archive format row for multi-photo album packaging
-      formats.push({
-        id: 'x-photos-zip',
-        type: 'archive',
-        label: `Download All Photos (${photoMedia.length}) + ZIP`,
-        quality: 'Master Package',
-        extension: 'zip',
-        size: `${photoMedia.length} Photos`,
-        downloadUrl: '#zip',
-        isLossless: true,
-      });
-
-      // Add individual photo stream download rows
-      for (let i = 0; i < photoMedia.length; i++) {
-        const p = photoMedia[i];
-        const masterUrl = withTwitterImageSize(p.media_url_https, 'orig');
-        const res = p.original_info ? `${p.original_info.width}x${p.original_info.height}` : undefined;
-
-        formats.push({
-          id: `x-photo-${i + 1}`,
-          type: 'image',
-          label: res ? `Photo ${i + 1} (${res})` : `Photo ${i + 1} (JPG)`,
-          quality: 'Master',
-          resolution: res,
-          extension: 'jpg',
-          size: 'Direct Stream',
-          downloadUrl: masterUrl,
-          isLossless: true,
-        });
-      }
-    }
+    formats.push({
+      id: 'x-photo-1',
+      type: 'image',
+      label: res ? `Original Master Photo (${res})` : 'Original Master Photo (JPG)',
+      quality: 'Master 100%',
+      resolution: res,
+      extension: 'jpg',
+      size: sizeBytes && sizeBytes > 0 ? formatBytes(sizeBytes) : 'Direct Stream',
+      downloadUrl: masterUrl,
+      isLossless: true,
+    });
   }
 
   const result: MediaResult = {

@@ -1,4 +1,5 @@
 export type Locale = 'en' | 'ar';
+export type CollectionKind = 'photos' | 'videos' | 'mixed';
 
 export interface MobileTranslations {
   nav: {
@@ -46,10 +47,10 @@ export interface MobileTranslations {
     availableStreams: string;
     saveToGallery: string;
     saveAudio: string;
-    saveAllGallery: (count: number) => string;
-    saveCurrentPhoto: (index: number) => string;
-    selectPhotos: (count: number) => string;
-    selectPhotosTitle: string;
+    saveAllGallery: (count: number, kind: CollectionKind) => string;
+    saveCurrentPhoto: (index: number, isVideo?: boolean) => string;
+    selectPhotos: (count: number, kind: CollectionKind) => string;
+    selectPhotosTitle: (kind: CollectionKind) => string;
     selectAll: string;
     deselectAll: string;
     saveSelected: (count: number) => string;
@@ -200,10 +201,23 @@ export const en: MobileTranslations = {
     availableStreams: 'AVAILABLE STREAMS',
     saveToGallery: 'Save',
     saveAudio: 'Save Audio',
-    saveAllGallery: (count) => `Save All ${count} Items to Gallery`,
-    saveCurrentPhoto: (idx) => `Save Current (#${idx})`,
-    selectPhotos: (count) => `Select Photos (${count})`,
-    selectPhotosTitle: 'Select Media to Save',
+    saveAllGallery: (count, kind) => {
+      if (kind === 'videos') return `Save All ${count} Videos to Gallery`;
+      if (kind === 'photos') return `Save All ${count} Photos to Gallery`;
+      return `Save All ${count} Items to Gallery`;
+    },
+    saveCurrentPhoto: (idx, isVideo) =>
+      isVideo ? `Save Video (#${idx})` : `Save Current (#${idx})`,
+    selectPhotos: (count, kind) => {
+      if (kind === 'videos') return `Select Videos (${count})`;
+      if (kind === 'mixed') return `Select Media (${count})`;
+      return `Select Photos (${count})`;
+    },
+    selectPhotosTitle: (kind) => {
+      if (kind === 'videos') return 'Select Videos to Save';
+      if (kind === 'photos') return 'Select Photos to Save';
+      return 'Select Media to Save';
+    },
     selectAll: 'Select All',
     deselectAll: 'Clear',
     saveSelected: (count) => `Save Selected (${count})`,
@@ -381,10 +395,23 @@ export const ar: MobileTranslations = {
     availableStreams: 'الصيغ المتاحة',
     saveToGallery: 'حفظ',
     saveAudio: 'حفظ الصوت',
-    saveAllGallery: (count) => `حفظ الكل (${count}) في المعرض`,
-    saveCurrentPhoto: (idx) => `حفظ الحالية (#${idx})`,
-    selectPhotos: (count) => `اختيار صور (${count})`,
-    selectPhotosTitle: 'اختر العناصر للحفظ',
+    saveAllGallery: (count, kind) => {
+      if (kind === 'videos') return `حفظ كل الفيديوهات (${count}) في المعرض`;
+      if (kind === 'photos') return `حفظ كل الصور (${count}) في المعرض`;
+      return `حفظ الكل (${count}) في المعرض`;
+    },
+    saveCurrentPhoto: (idx, isVideo) =>
+      isVideo ? `حفظ الفيديو (#${idx})` : `حفظ الحالية (#${idx})`,
+    selectPhotos: (count, kind) => {
+      if (kind === 'videos') return `اختيار فيديوهات (${count})`;
+      if (kind === 'mixed') return `اختيار عناصر (${count})`;
+      return `اختيار صور (${count})`;
+    },
+    selectPhotosTitle: (kind) => {
+      if (kind === 'videos') return 'اختر الفيديوهات للحفظ';
+      if (kind === 'photos') return 'اختر الصور للحفظ';
+      return 'اختر العناصر للحفظ';
+    },
     selectAll: 'تحديد الكل',
     deselectAll: 'إلغاء التحديد',
     saveSelected: (count) => `حفظ المحدد (${count})`,

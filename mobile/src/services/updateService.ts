@@ -41,7 +41,7 @@ interface GitHubReleaseItem {
 }
 
 export function getInstalledAppVersion(): string {
-  return Constants.expoConfig?.version?.trim() || '1.0.5';
+  return Constants.expoConfig?.version?.trim() || '1.0.7';
 }
 
 /**

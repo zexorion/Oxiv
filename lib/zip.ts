@@ -61,8 +61,9 @@ export function formatZipProgressText({
 
   if (isAr) {
     if (itemKind === 'video') {
+      const videoCounter = totalItems > 1 ? ` ${itemIndex}/${totalItems}` : '';
       return hasByteProgress
-        ? `جلب الفيديو... ${percent}% (${formatBytes(currentBytes)} / ${formatBytes(totalBytes)})`
+        ? `جلب الفيديو${videoCounter}... ${percent}% (${formatBytes(currentBytes)} / ${formatBytes(totalBytes)})`
         : `جلب الفيديو... (${itemIndex}/${totalItems})`;
     }
     if (itemKind === 'audio') {
@@ -82,8 +83,9 @@ export function formatZipProgressText({
 
   // Default: English
   if (itemKind === 'video') {
+    const videoCounter = totalItems > 1 ? ` ${itemIndex}/${totalItems}` : '';
     return hasByteProgress
-      ? `Fetching video... ${percent}% (${formatBytes(currentBytes)} / ${formatBytes(totalBytes)})`
+      ? `Fetching video${videoCounter}... ${percent}% (${formatBytes(currentBytes)} / ${formatBytes(totalBytes)})`
       : `Fetching video... (${itemIndex}/${totalItems})`;
   }
 
