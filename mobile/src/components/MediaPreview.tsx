@@ -7,7 +7,6 @@ import {
   FlatList,
   Dimensions,
   ActivityIndicator,
-  Alert,
   Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -28,19 +27,16 @@ import {
   Grid,
   X,
 } from 'lucide-react-native';
-import { DownloadState, MediaFormat, MediaItem, MediaResult } from '@/types';
+import { MediaFormat, MediaItem, MediaResult } from '@/types';
 import { useTheme } from '@/theme/ThemeContext';
 import { useI18n } from '@/i18n/I18nContext';
 import { CollectionKind } from '@/i18n/translations';
 import { useAppState } from '@/context/AppStateContext';
+import { useDownloads } from '@/context/DownloadContext';
 import { FONTS } from '@/theme/tokens';
 import { PlatformIcon } from './PlatformIcon';
 import { getPlatformDisplayName } from '@/lib/platformRegistry';
-import {
-  downloadAndSaveFormat,
-  downloadCollectionToGallery,
-  formatBytesCompact,
-} from '@/services/downloadService';
+import { formatBytesCompact } from '@/services/downloadService';
 
 interface MediaPreviewProps {
   media: MediaResult;
@@ -74,17 +70,22 @@ export const MediaPreview = React.memo(function MediaPreview({
 }: MediaPreviewProps) {
   const { colors } = useTheme();
   const { t, isRTL } = useI18n();
-  const { settings, triggerHaptic } = useAppState();
+  const { triggerHaptic } = useAppState();
+  const {
+    getFormatState,
+    getSlideState,
+    getBatchState,
+    startFormatDownload,
+    startSlideDownload,
+    startBatchDownload,
+  } = useDownloads();
 
   const [activeSlide, setActiveSlide] = useState(0);
   const [isPlayingVideo, setIsPlayingVideo] = useState(false);
   const [playingSlideIndex, setPlayingSlideIndex] = useState<number | null>(null);
-  const [downloadStates, setDownloadStates] = useState<Record<string, DownloadState>>({});
-  const [batchState, setBatchState] = useState<DownloadState>({ status: 'idle', progress: 0 });
-  const [currentItemState, setCurrentItemState] = useState<DownloadState>({
-    status: 'idle',
-    progress: 0,
-  });
+
+  const batchState = getBatchState(media.id);
+  const currentItemState = getSlideState(media.id, activeSlide);
 
   // Compact Media Picker Modal state (replaces stacked individual cards)
   const [isPickerOpen, setIsPickerOpen] = useState(false);
@@ -108,9 +109,6 @@ export const MediaPreview = React.memo(function MediaPreview({
     setIsPlayingVideo(false);
     setPlayingSlideIndex(null);
     setActiveSlide(0);
-    setDownloadStates({});
-    setBatchState({ status: 'idle', progress: 0 });
-    setCurrentItemState({ status: 'idle', progress: 0 });
     setIsPickerOpen(false);
     setSelectedIndices(new Set(collectionItems.map((_, i) => i)));
   }, [media.id, collectionItems]);
@@ -153,156 +151,25 @@ export const MediaPreview = React.memo(function MediaPreview({
         const nextIndex = viewableItems[0].index;
         setActiveSlide(nextIndex);
         setPlayingSlideIndex((prev) => (prev === nextIndex ? prev : null));
-        setCurrentItemState({ status: 'idle', progress: 0 });
       }
     },
     []
   );
 
-  const handleDownloadFormat = async (format: MediaFormat, forceShare = false) => {
-    const key = forceShare ? `${format.id}_share` : format.id;
-    triggerHaptic('light');
-
-    setDownloadStates((prev) => ({
-      ...prev,
-      [key]: { status: 'downloading', progress: 0 },
-    }));
-
-    try {
-      await downloadAndSaveFormat({
-        format,
-        title: media.title || `oxiv_${media.platform}`,
-        platform: media.platform,
-        apiBaseUrl: settings.apiBaseUrl,
-        albumName: settings.saveAlbumName,
-        forceShare,
-        onProgress: ({ stage, progress, bytesWritten, totalBytes }) => {
-          setDownloadStates((prev) => ({
-            ...prev,
-            [key]: {
-              status: stage === 'saving' ? 'saving' : 'downloading',
-              progress,
-              bytesWritten,
-              totalBytes,
-            },
-          }));
-        },
-      });
-
-      triggerHaptic('success');
-      setDownloadStates((prev) => ({
-        ...prev,
-        [key]: { status: 'saved', progress: 1 },
-      }));
-    } catch (err: unknown) {
-      triggerHaptic('error');
-      const rawMsg = err instanceof Error ? err.message : String(err);
-      const displayMsg =
-        rawMsg === 'PERMISSION_DENIED'
-          ? t.preview.permissionDenied
-          : rawMsg === 'INVALID_MEDIA_PAYLOAD'
-            ? t.preview.invalidMediaPayload
-            : `${t.preview.downloadFailed}\n\n${rawMsg}`;
-      setDownloadStates((prev) => ({
-        ...prev,
-        [key]: { status: 'error', progress: 0, error: displayMsg },
-      }));
-      Alert.alert(t.preview.downloadFailed, displayMsg);
-    }
+  const handleDownloadFormat = (format: MediaFormat, forceShare = false) => {
+    void startFormatDownload(media, format, forceShare);
   };
 
-  const handleSaveCurrentSlide = async () => {
+  const handleSaveCurrentSlide = () => {
     const current = collectionItems[activeSlide];
     if (!current) return;
-    triggerHaptic('light');
-    setCurrentItemState({ status: 'downloading', progress: 0 });
-
-    try {
-      await downloadAndSaveFormat({
-        format: {
-          id: current.id,
-          type: current.type === 'video' ? 'video' : 'image',
-          label: current.label || `Item ${activeSlide + 1}`,
-          extension: current.extension || (current.type === 'video' ? 'mp4' : 'jpg'),
-          size: current.size || '',
-          downloadUrl: current.url,
-        },
-        title: `${media.title || media.platform}_${activeSlide + 1}`,
-        platform: media.platform,
-        apiBaseUrl: settings.apiBaseUrl,
-        albumName: settings.saveAlbumName,
-        onProgress: ({ stage, progress }) => {
-          setCurrentItemState({
-            status: stage === 'saving' ? 'saving' : 'downloading',
-            progress,
-          });
-        },
-      });
-      triggerHaptic('success');
-      setCurrentItemState({ status: 'saved', progress: 1 });
-    } catch (err: unknown) {
-      triggerHaptic('error');
-      const rawMsg = err instanceof Error ? err.message : String(err);
-      const displayMsg =
-        rawMsg === 'PERMISSION_DENIED'
-          ? t.preview.permissionDenied
-          : rawMsg === 'INVALID_MEDIA_PAYLOAD'
-            ? t.preview.invalidMediaPayload
-            : `${t.preview.downloadFailed}\n\n${rawMsg}`;
-      setCurrentItemState({ status: 'error', progress: 0, error: displayMsg });
-      Alert.alert(t.preview.downloadFailed, displayMsg);
-    }
+    void startSlideDownload(media, current, activeSlide);
   };
 
-  const handleSaveBatch = async (targetItems: MediaItem[]) => {
+  const handleSaveBatch = (targetItems: MediaItem[]) => {
     if (targetItems.length === 0) return;
-    triggerHaptic('medium');
     setIsPickerOpen(false);
-
-    setBatchState({
-      status: 'downloading',
-      progress: 0,
-      batchCurrent: 1,
-      batchTotal: targetItems.length,
-    });
-
-    try {
-      const savedCount = await downloadCollectionToGallery({
-        items: targetItems,
-        title: media.title || `oxiv_${media.platform}`,
-        platform: media.platform,
-        apiBaseUrl: settings.apiBaseUrl,
-        albumName: settings.saveAlbumName,
-        onItemProgress: (current, total, itemProgress) => {
-          const overall = (current - 1 + itemProgress) / total;
-          setBatchState({
-            status: 'downloading',
-            progress: overall,
-            batchCurrent: current,
-            batchTotal: total,
-          });
-        },
-      });
-
-      triggerHaptic('success');
-      setBatchState({
-        status: 'saved',
-        progress: 1,
-        batchCurrent: savedCount,
-        batchTotal: targetItems.length,
-      });
-    } catch (err: unknown) {
-      triggerHaptic('error');
-      const rawMsg = err instanceof Error ? err.message : String(err);
-      const displayMsg =
-        rawMsg === 'PERMISSION_DENIED'
-          ? t.preview.permissionDenied
-          : rawMsg === 'INVALID_MEDIA_PAYLOAD'
-            ? t.preview.invalidMediaPayload
-            : `${t.preview.downloadFailed}\n\n${rawMsg}`;
-      setBatchState({ status: 'error', progress: 0, error: displayMsg });
-      Alert.alert(t.preview.downloadFailed, displayMsg);
-    }
+    void startBatchDownload(media, targetItems);
   };
 
   const toggleSelectIndex = (idx: number) => {
@@ -709,11 +576,8 @@ export const MediaPreview = React.memo(function MediaPreview({
 
           <View style={styles.formatsList}>
             {downloadableFormats.map((fmt) => {
-              const state = downloadStates[fmt.id] ?? { status: 'idle', progress: 0 };
-              const shareState = downloadStates[`${fmt.id}_share`] ?? {
-                status: 'idle',
-                progress: 0,
-              };
+              const state = getFormatState(media.id, fmt.id);
+              const shareState = getFormatState(media.id, `${fmt.id}_share`);
               const isBusy = state.status === 'downloading' || state.status === 'saving';
               const isSaved = state.status === 'saved';
               const pct = Math.round(state.progress * 100);

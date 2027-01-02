@@ -20,6 +20,7 @@ import { JetBrainsMono_700Bold } from '@expo-google-fonts/jetbrains-mono/700Bold
 import { ThemeProvider, useTheme } from '@/theme/ThemeContext';
 import { I18nProvider } from '@/i18n/I18nContext';
 import { AppStateProvider, useAppState } from '@/context/AppStateContext';
+import { DownloadProvider } from '@/context/DownloadContext';
 import { extractFirstUrl, lookupPlatform } from '@/lib/platformRegistry';
 import { OxiSplash } from '@/components/OxiSplash';
 
@@ -179,7 +180,9 @@ export default function RootLayout() {
         <ThemeProvider>
           <I18nProvider>
             <AppStateProvider>
-              <RootNavigator fontsLoaded={fontsLoaded} />
+              <DownloadProvider>
+                <RootNavigator fontsLoaded={fontsLoaded} />
+              </DownloadProvider>
             </AppStateProvider>
           </I18nProvider>
         </ThemeProvider>

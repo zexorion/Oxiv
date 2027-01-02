@@ -68,6 +68,18 @@ export interface MobileTranslations {
     likes: string;
     quotedBadge: string;
   };
+  backgroundDownload: {
+    activeTitle: string;
+    downloadingSubtitle: (percent: number) => string;
+    fetchingSubtitle: string;
+    savingSubtitle: string;
+    batchSubtitle: (current: number, total: number) => string;
+    completedTitle: string;
+    completedSingleSubtitle: (album: string) => string;
+    completedBatchSubtitle: (count: number, album: string) => string;
+    failedTitle: string;
+    failedSubtitle: string;
+  };
   recents: {
     title: string;
     subtitle: string;
@@ -234,6 +246,18 @@ export const en: MobileTranslations = {
     views: 'views',
     likes: 'likes',
     quotedBadge: 'QUOTED MEDIA',
+  },
+  backgroundDownload: {
+    activeTitle: 'Oxiv Download',
+    downloadingSubtitle: (pct) => `Downloading media (${pct}%)`,
+    fetchingSubtitle: 'Fetching media stream...',
+    savingSubtitle: 'Saving to gallery...',
+    batchSubtitle: (cur, total) => `Downloading ${cur} of ${total}...`,
+    completedTitle: 'Download Complete',
+    completedSingleSubtitle: (album) => `Saved to ${album} album`,
+    completedBatchSubtitle: (count, album) => `Saved ${count} items to ${album} album`,
+    failedTitle: 'Download Failed',
+    failedSubtitle: 'Open Oxiv to retry.',
   },
   recents: {
     title: 'Recent Extractions',
@@ -428,6 +452,18 @@ export const ar: MobileTranslations = {
     views: 'مشاهدة',
     likes: 'إعجاب',
     quotedBadge: 'وسائط مقتبسة',
+  },
+  backgroundDownload: {
+    activeTitle: 'تحميل Oxiv',
+    downloadingSubtitle: (pct) => `جاري التحميل (${pct}%)`,
+    fetchingSubtitle: 'جاري جلب الوسائط...',
+    savingSubtitle: 'جاري الحفظ في المعرض...',
+    batchSubtitle: (cur, total) => `جاري تحميل ${cur} من ${total}...`,
+    completedTitle: 'اكتمل التحميل',
+    completedSingleSubtitle: (album) => `تم الحفظ في ألبوم ${album}`,
+    completedBatchSubtitle: (count, album) => `تم حفظ ${count} عناصر في ألبوم ${album}`,
+    failedTitle: 'فشل التحميل',
+    failedSubtitle: 'افتح Oxiv لإعادة المحاولة.',
   },
   recents: {
     title: 'السجل الأخير',

@@ -1,4 +1,5 @@
-import { Directory, File, FileMode, Paths } from 'expo-file-system';
+import { AppState, Platform } from 'react-native';
+import { Directory, DownloadTask, File, FileMode, Paths } from 'expo-file-system';
 import {
   Album,
   Asset,
@@ -6,6 +7,13 @@ import {
   requestPermissionsAsync,
 } from 'expo-media-library';
 import * as Sharing from 'expo-sharing';
+import {
+  finishBackgroundDownloadNotification,
+  isBackgroundDownloadSupported,
+  requestBackgroundNotificationPermission,
+  startBackgroundDownloadNotification,
+  updateBackgroundDownloadNotification,
+} from '../../modules/oxiv-background-download';
 import { buildProxyDownloadUrl } from '@/api/oxivClient';
 import { MediaFormat, MediaItem } from '@/types';
 
@@ -16,6 +24,85 @@ export interface SaveProgressCallback {
     bytesWritten?: number;
     totalBytes?: number;
   }): void;
+}
+
+export interface BackgroundNotificationLabels {
+  activeTitle: string;
+  downloadingSubtitle: (percent: number) => string;
+  fetchingSubtitle: string;
+  savingSubtitle: string;
+  batchSubtitle: (current: number, total: number) => string;
+  completedTitle: string;
+  completedSingleSubtitle: (album: string) => string;
+  completedBatchSubtitle: (count: number, album: string) => string;
+  failedTitle: string;
+  failedSubtitle: string;
+}
+
+const DEFAULT_BG_LABELS: BackgroundNotificationLabels = {
+  activeTitle: 'Oxiv Download',
+  downloadingSubtitle: (pct) => `Downloading media (${pct}%)`,
+  fetchingSubtitle: 'Fetching media stream...',
+  savingSubtitle: 'Saving to gallery...',
+  batchSubtitle: (cur, total) => `Downloading ${cur} of ${total}...`,
+  completedTitle: 'Download Complete',
+  completedSingleSubtitle: (album) => `Saved to ${album} album`,
+  completedBatchSubtitle: (count, album) => `Saved ${count} items to ${album} album`,
+  failedTitle: 'Download Failed',
+  failedSubtitle: 'Open Oxiv to retry.',
+};
+
+const BG_PROGRESS_THROTTLE_MS = 350;
+let activeBgSessions = 0;
+let hasRequestedBgNotifPermission = false;
+let lastBgUpdateAt = 0;
+
+function beginBackgroundSession(title: string, subtitle: string): void {
+  if (Platform.OS !== 'android' || !isBackgroundDownloadSupported()) return;
+
+  if (!hasRequestedBgNotifPermission) {
+    hasRequestedBgNotifPermission = true;
+    requestBackgroundNotificationPermission();
+  }
+
+  activeBgSessions += 1;
+  if (activeBgSessions === 1) {
+    lastBgUpdateAt = 0;
+    startBackgroundDownloadNotification(title, subtitle);
+  }
+}
+
+function updateBackgroundSession(
+  title: string,
+  subtitle: string,
+  progress01: number,
+  indeterminate = false,
+  force = false
+): void {
+  if (Platform.OS !== 'android' || activeBgSessions <= 0 || !isBackgroundDownloadSupported()) {
+    return;
+  }
+  const now = Date.now();
+  if (!force && now - lastBgUpdateAt < BG_PROGRESS_THROTTLE_MS) {
+    return;
+  }
+  lastBgUpdateAt = now;
+  const pct = Math.max(0, Math.min(100, Math.round(progress01 * 100)));
+  updateBackgroundDownloadNotification(title, subtitle, pct, indeterminate);
+}
+
+function endBackgroundSession(completion?: { title: string; subtitle: string }): void {
+  if (Platform.OS !== 'android' || !isBackgroundDownloadSupported()) return;
+
+  activeBgSessions = Math.max(0, activeBgSessions - 1);
+  if (activeBgSessions === 0) {
+    const shouldNotify = AppState.currentState !== 'active' && Boolean(completion);
+    finishBackgroundDownloadNotification(
+      completion?.title ?? null,
+      completion?.subtitle ?? null,
+      shouldNotify
+    );
+  }
 }
 
 const BROWSER_UA =
@@ -328,6 +415,39 @@ async function saveLocalFileToGallery(
   }
 }
 
+async function executeNativeDownload(
+  url: string,
+  destFile: File,
+  headers: Record<string, string> | undefined,
+  progressHandler: (data: { bytesWritten: number; totalBytes: number }) => void
+): Promise<File> {
+  if (Platform.OS === 'ios') {
+    safeDeleteFile(destFile);
+    const task = new DownloadTask(url, destFile, {
+      headers,
+      sessionType: 'background',
+      deferBackgroundSessionCompletion: true,
+      onProgress: progressHandler,
+    });
+    try {
+      const completed = await task.downloadAsync();
+      if (!completed) {
+        throw new Error('Download was paused unexpectedly.');
+      }
+      return completed;
+    } finally {
+      task.acknowledgeBackgroundCompletionAsync().catch(() => {});
+      task.release();
+    }
+  }
+
+  return File.downloadFileAsync(url, destFile, {
+    idempotent: true,
+    headers,
+    onProgress: progressHandler,
+  });
+}
+
 /**
  * Downloads directly from origin CDN first (fast, no Vercel 4.5 MB serverless limit),
  * and falls back seamlessly to the Oxiv streaming proxy if the CDN blocks direct access
@@ -362,11 +482,12 @@ async function downloadWithFallback(params: {
 
   // Attempt 1: Direct CDN stream (supports files of any size at full device speed)
   try {
-    const direct = await File.downloadFileAsync(mediaUrl, destFile, {
-      idempotent: true,
-      headers: getPlatformHeaders(mediaUrl),
-      onProgress: progressHandler,
-    });
+    const direct = await executeNativeDownload(
+      mediaUrl,
+      destFile,
+      getPlatformHeaders(mediaUrl),
+      progressHandler
+    );
     if (direct.exists && direct.size > 0) {
       const inspection = inspectDownloadedMedia(direct, expectedType);
       if (inspection.valid) {
@@ -381,10 +502,7 @@ async function downloadWithFallback(params: {
 
   // Attempt 2: Oxiv Streaming Proxy fallback
   const proxyUrl = buildProxyDownloadUrl(apiBaseUrl, mediaUrl, filename);
-  const proxied = await File.downloadFileAsync(proxyUrl, destFile, {
-    idempotent: true,
-    onProgress: progressHandler,
-  });
+  const proxied = await executeNativeDownload(proxyUrl, destFile, undefined, progressHandler);
 
   if (!proxied.exists || proxied.size <= 0) {
     safeDeleteFile(proxied);
@@ -418,6 +536,7 @@ export async function downloadAndSaveFormat(params: {
   apiBaseUrl: string;
   albumName: string;
   forceShare?: boolean;
+  notificationLabels?: BackgroundNotificationLabels;
   onProgress?: SaveProgressCallback;
 }): Promise<void> {
   const {
@@ -427,6 +546,7 @@ export async function downloadAndSaveFormat(params: {
     apiBaseUrl,
     albumName,
     forceShare = false,
+    notificationLabels = DEFAULT_BG_LABELS,
     onProgress,
   } = params;
 
@@ -449,33 +569,67 @@ export async function downloadAndSaveFormat(params: {
   const destFile = new File(getCacheDownloadDir(), filename);
 
   onProgress?.({ stage: 'downloading', progress: 0 });
+  beginBackgroundSession(notificationLabels.activeTitle, notificationLabels.fetchingSubtitle);
 
-  const downloadedFile = await downloadWithFallback({
-    mediaUrl: format.downloadUrl,
-    apiBaseUrl,
-    filename,
-    destFile,
-    expectedType: mediaType,
-    ext,
-    onProgress,
-  });
-
-  onProgress?.({ stage: 'saving', progress: 1 });
-
-  if (shouldSaveToGallery) {
-    try {
-      await saveLocalFileToGallery(downloadedFile, albumName, ext);
-    } finally {
-      safeDeleteFile(downloadedFile);
-    }
-  } else {
-    const canShare = await Sharing.isAvailableAsync();
-    if (!canShare) {
-      throw new Error('Sharing is unavailable on this device.');
-    }
-    await Sharing.shareAsync(downloadedFile.uri, {
-      dialogTitle: downloadedFile.name,
+  let completion: { title: string; subtitle: string } | undefined;
+  try {
+    const downloadedFile = await downloadWithFallback({
+      mediaUrl: format.downloadUrl,
+      apiBaseUrl,
+      filename,
+      destFile,
+      expectedType: mediaType,
+      ext,
+      onProgress: (info) => {
+        onProgress?.(info);
+        const pct = Math.round(info.progress * 100);
+        updateBackgroundSession(
+          notificationLabels.activeTitle,
+          pct > 0
+            ? notificationLabels.downloadingSubtitle(pct)
+            : notificationLabels.fetchingSubtitle,
+          info.progress,
+          pct <= 0
+        );
+      },
     });
+
+    onProgress?.({ stage: 'saving', progress: 1 });
+    updateBackgroundSession(
+      notificationLabels.activeTitle,
+      notificationLabels.savingSubtitle,
+      1,
+      true,
+      true
+    );
+
+    if (shouldSaveToGallery) {
+      try {
+        await saveLocalFileToGallery(downloadedFile, albumName, ext);
+      } finally {
+        safeDeleteFile(downloadedFile);
+      }
+      completion = {
+        title: notificationLabels.completedTitle,
+        subtitle: notificationLabels.completedSingleSubtitle(sanitizeAlbumName(albumName)),
+      };
+    } else {
+      const canShare = await Sharing.isAvailableAsync();
+      if (!canShare) {
+        throw new Error('Sharing is unavailable on this device.');
+      }
+      await Sharing.shareAsync(downloadedFile.uri, {
+        dialogTitle: downloadedFile.name,
+      });
+    }
+  } catch (err) {
+    completion = {
+      title: notificationLabels.failedTitle,
+      subtitle: notificationLabels.failedSubtitle,
+    };
+    throw err;
+  } finally {
+    endBackgroundSession(completion);
   }
 }
 
@@ -488,9 +642,18 @@ export async function downloadCollectionToGallery(params: {
   platform?: string;
   apiBaseUrl: string;
   albumName: string;
+  notificationLabels?: BackgroundNotificationLabels;
   onItemProgress?: (current: number, total: number, itemProgress: number) => void;
 }): Promise<number> {
-  const { items, title, platform, apiBaseUrl, albumName, onItemProgress } = params;
+  const {
+    items,
+    title,
+    platform,
+    apiBaseUrl,
+    albumName,
+    notificationLabels = DEFAULT_BG_LABELS,
+    onItemProgress,
+  } = params;
 
   const granted = await ensureGalleryPermission();
   if (!granted) {
@@ -502,34 +665,71 @@ export async function downloadCollectionToGallery(params: {
   const safeBase = sanitizeFilename(title || fallbackPrefix, fallbackPrefix);
   let savedCount = 0;
 
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
-    const mediaType: 'video' | 'image' = item.type === 'video' ? 'video' : 'image';
-    const ext = normalizeExtension(item.extension, mediaType);
-    const filename = `${safeBase}_${i + 1}_${Date.now()}.${ext}`;
-    const destFile = new File(dir, filename);
+  beginBackgroundSession(
+    notificationLabels.activeTitle,
+    notificationLabels.batchSubtitle(1, items.length)
+  );
 
-    onItemProgress?.(i + 1, items.length, 0);
+  let completion: { title: string; subtitle: string } | undefined;
+  try {
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const mediaType: 'video' | 'image' = item.type === 'video' ? 'video' : 'image';
+      const ext = normalizeExtension(item.extension, mediaType);
+      const filename = `${safeBase}_${i + 1}_${Date.now()}.${ext}`;
+      const destFile = new File(dir, filename);
 
-    const downloaded = await downloadWithFallback({
-      mediaUrl: item.url,
-      apiBaseUrl,
-      filename,
-      destFile,
-      expectedType: mediaType,
-      ext,
-      onProgress: ({ progress }) => {
-        onItemProgress?.(i + 1, items.length, progress);
-      },
-    });
+      onItemProgress?.(i + 1, items.length, 0);
+      updateBackgroundSession(
+        notificationLabels.activeTitle,
+        notificationLabels.batchSubtitle(i + 1, items.length),
+        i / items.length,
+        false,
+        true
+      );
 
-    try {
-      await saveLocalFileToGallery(downloaded, albumName, ext);
-      savedCount += 1;
-    } finally {
-      safeDeleteFile(downloaded);
+      const downloaded = await downloadWithFallback({
+        mediaUrl: item.url,
+        apiBaseUrl,
+        filename,
+        destFile,
+        expectedType: mediaType,
+        ext,
+        onProgress: ({ progress }) => {
+          onItemProgress?.(i + 1, items.length, progress);
+          const overall = (i + progress) / items.length;
+          updateBackgroundSession(
+            notificationLabels.activeTitle,
+            notificationLabels.batchSubtitle(i + 1, items.length),
+            overall,
+            false
+          );
+        },
+      });
+
+      try {
+        await saveLocalFileToGallery(downloaded, albumName, ext);
+        savedCount += 1;
+      } finally {
+        safeDeleteFile(downloaded);
+      }
     }
-  }
 
-  return savedCount;
+    completion = {
+      title: notificationLabels.completedTitle,
+      subtitle: notificationLabels.completedBatchSubtitle(
+        savedCount,
+        sanitizeAlbumName(albumName)
+      ),
+    };
+    return savedCount;
+  } catch (err) {
+    completion = {
+      title: notificationLabels.failedTitle,
+      subtitle: notificationLabels.failedSubtitle,
+    };
+    throw err;
+  } finally {
+    endBackgroundSession(completion);
+  }
 }
